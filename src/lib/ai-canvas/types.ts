@@ -706,8 +706,8 @@ export const NODE_SPECS: Record<string, NodeSpec> = {
     outputs: [],
     params: [],
     executable: false,
-    width: 640,
-    height: 420,
+    width: 480,
+    height: 320,
   },
 }
 

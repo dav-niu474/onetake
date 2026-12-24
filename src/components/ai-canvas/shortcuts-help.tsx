@@ -10,10 +10,10 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
   {
     title: '添加节点',
     rows: [
-      ['双击空白 / Tab / N', '在落点搜索添加节点'],
+      ['双击 / Tab / N', '在落点搜索添加节点'],
       ['拖线到空白处', '弹出「下一步」菜单，建节点并自动连线'],
       ['T / I / V / U', '新建提示词 / 文生图 / 文生视频 / 图片上传'],
-      ['拖入文件 / 粘贴图片', '上传并生成素材节点'],
+      ['拖入 / 粘贴图片', '上传并生成素材节点'],
       ['粘贴文本', '生成提示词节点'],
       ['右键空白处', '添加节点菜单'],
     ],
@@ -27,7 +27,7 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
       ['M', '小地图开关'],
       ['⌘F', '搜索节点并定位'],
       ['⌘J', 'Agent 对话驱动画布'],
-      ['框选 / Shift+点击', '多选节点'],
+      ['框选 / Shift+点', '多选节点'],
     ],
   },
   {
@@ -36,7 +36,7 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
       ['⌘A', '全选节点'],
       ['⌘D', '原地复制所选（含内部连线）'],
       ['⌘C / ⌘V', '复制 / 粘贴所选'],
-      ['方向键 / Shift+方向键', '微移所选（1px / 10px）'],
+      ['方向键 (+Shift)', '微移所选（1px / 10px）'],
       ['拖边端点', '重连到其他端口（类型校验）'],
       ['Delete', '删除所选节点 / 连线'],
       ['⌘Z / ⌘⇧Z', '撤销 / 重做'],
@@ -96,15 +96,15 @@ export function ShortcutsHelp({ onClose }: { onClose: () => void }) {
               <h3 className="mb-2 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
                 {g.title}
               </h3>
-              <dl className="space-y-1.5">
+              <dl className="space-y-0.5">
                 {g.rows.map(([keys, desc]) => (
-                  <div key={keys} className="flex items-baseline gap-3">
+                  <div key={keys} className="flex min-h-[28px] items-center gap-3">
                     <dt className="w-36 shrink-0">
-                      <kbd className="rounded border border-zinc-700/80 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                      <kbd className="inline-flex h-[22px] items-center whitespace-nowrap rounded border border-zinc-700/80 bg-zinc-900 px-1.5 font-mono text-[10px] leading-none text-zinc-300">
                         {keys}
                       </kbd>
                     </dt>
-                    <dd className="text-[11px] leading-relaxed text-zinc-400">{desc}</dd>
+                    <dd className="min-w-0 flex-1 text-[11px] leading-snug text-zinc-400">{desc}</dd>
                   </div>
                 ))}
               </dl>

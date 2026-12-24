@@ -544,11 +544,11 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
       data: createNodeData(type),
       // 画框置底：框住的节点与连线始终在其上方
       ...(type === 'section' ? { zIndex: -1 } : {}),
-      // selected: true,
+      selected: true,
     }
     get().commit()
     set((s) => ({
-      nodes: [...s.nodes, node],
+      nodes: [...s.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), node],
       dirty: true,
       selectedNodeId: id,
     }))

@@ -154,10 +154,12 @@ export function Palette() {
         })}
       </div>
 
-      <div className="border-t border-zinc-800/80 px-4 py-2.5">
-        <p className="text-[9px] leading-relaxed text-zinc-600">
-          快捷键：<kbd className="rounded bg-zinc-800 px-1">Ctrl+Enter</kbd> 运行 ·{' '}
-          <kbd className="rounded bg-zinc-800 px-1">Ctrl+S</kbd> 保存 · 画布右键添加节点
+      <div className="shrink-0 border-t border-zinc-800/80 px-4 py-2.5">
+        <p className="text-[10px] leading-5 text-zinc-500">
+          <kbd className="rounded bg-zinc-800 px-1">Ctrl+Enter</kbd> 运行 ·{' '}
+          <kbd className="rounded bg-zinc-800 px-1">Ctrl+S</kbd> 保存
+          <br />
+          双击空白添加 · <kbd className="rounded bg-zinc-800 px-1">?</kbd> 快捷键
         </p>
       </div>
     </aside>

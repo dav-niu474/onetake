@@ -435,12 +435,12 @@ describe('审查修复：assetKind / asset 输出 / section 布局', () => {
     const section = res.nodes.find((n) => n.type === 'section')!
     const prompt = res.nodes.find((n) => n.type === 'prompt')!
     expect(section.zIndex).toBe(-1)
-    // section spec 高 420：prompt 不能排进画框高度内（旧固定 220 会重叠）
+    // section spec 480x320：prompt 不能排进画框高度内
     const overlapY =
-      prompt.position.y < section.position.y + 420 &&
+      prompt.position.y < section.position.y + 320 &&
       prompt.position.y + 220 > section.position.y
     const overlapX =
-      prompt.position.x < section.position.x + 640 &&
+      prompt.position.x < section.position.x + 480 &&
       prompt.position.x + 300 > section.position.x
     expect(overlapX && overlapY).toBe(false)
   })

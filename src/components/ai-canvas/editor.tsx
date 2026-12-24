@@ -1520,7 +1520,7 @@ function CanvasInner() {
             <button
               onClick={() => setAgentOpen(true)}
               title="Agent 驱动画布（Ctrl/⌘+J）"
-              className="absolute bottom-4 right-4 z-30 flex items-center gap-1.5 rounded-xl border border-fuchsia-500/40 bg-zinc-950/85 px-3 py-2 text-[12px] font-medium text-fuchsia-200 shadow-2xl backdrop-blur transition hover:bg-fuchsia-500/15"
+              className="absolute bottom-4 left-4 z-30 flex items-center gap-1.5 rounded-xl border border-fuchsia-500/40 bg-zinc-950/85 px-3 py-2 text-[12px] font-medium text-fuchsia-200 shadow-2xl backdrop-blur transition hover:bg-fuchsia-500/15"
             >
               <Sparkles className="h-4 w-4" /> Agent
             </button>
@@ -1559,8 +1559,8 @@ function CanvasInner() {
               data-canvas-overlay=""
               className="fixed z-50 w-52 overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-900/97 py-1 shadow-2xl backdrop-blur"
               style={{
-                left: Math.min(menu.screen.x, window.innerWidth - 220),
-                top: Math.min(menu.screen.y, window.innerHeight - 380),
+                left: Math.max(8, Math.min(menu.screen.x, window.innerWidth - 220)),
+                top: Math.max(56, Math.min(menu.screen.y, window.innerHeight - 380 - 36)),
               }}
               onMouseLeave={closeMenu}
             >

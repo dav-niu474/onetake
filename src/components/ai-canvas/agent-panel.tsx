@@ -344,7 +344,7 @@ export function AgentPanel({
     <aside
       data-canvas-overlay=""
       className={cn(
-        'fixed bottom-0 right-0 top-0 z-40 flex w-[380px] max-w-[94vw] flex-col border-l border-zinc-800 bg-zinc-950/95 shadow-2xl backdrop-blur',
+        'fixed bottom-7 right-0 top-12 z-40 flex w-[380px] max-w-[94vw] flex-col border-l border-zinc-800 bg-zinc-950/95 shadow-2xl backdrop-blur',
         !open && 'hidden',
       )}
       aria-label="Agent 对话面板"
@@ -389,7 +389,9 @@ export function AgentPanel({
                 className="rounded-full border border-amber-400/40 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-200"
               >
                 {n.label}
-                <span className="ml-1 text-amber-200/50">{n.typeName}</span>
+                {n.typeName && n.typeName !== n.label && (
+                  <span className="ml-1 text-amber-200/50">{n.typeName}</span>
+                )}
               </span>
             ))}
           </div>
@@ -514,7 +516,9 @@ export function AgentPanel({
                 >
                   <AtSign className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
                   <span className="min-w-0 flex-1 truncate">{n.label}</span>
-                  <span className="shrink-0 text-[11px] text-zinc-500">{n.typeName}</span>
+                  {n.typeName && n.typeName !== n.label && (
+                    <span className="shrink-0 text-[11px] text-zinc-500">{n.typeName}</span>
+                  )}
                 </button>
               ))}
             </div>

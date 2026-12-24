@@ -55,8 +55,16 @@ export function NodePicker({ screen, title, items, onPick, onClose }: NodePicker
       ?.scrollIntoView({ block: 'nearest' })
   }, [active])
 
+  // 避开顶栏(48)/状态栏(28)：下方放不下且上方够高时上翻，仍不够则限高滚动
+  const TOP_SAFE = 56
+  const BOTTOM_SAFE = 36
+  const availH = window.innerHeight - TOP_SAFE - BOTTOM_SAFE
+  const height = Math.min(MAX_HEIGHT, availH)
   const left = Math.max(8, Math.min(screen.x, window.innerWidth - WIDTH - 8))
-  const top = Math.max(8, Math.min(screen.y, window.innerHeight - MAX_HEIGHT - 8))
+  const flipUp = screen.y + height > window.innerHeight - BOTTOM_SAFE && screen.y - height >= TOP_SAFE
+  const top = flipUp
+    ? screen.y - height
+    : Math.max(TOP_SAFE, Math.min(screen.y, window.innerHeight - BOTTOM_SAFE - height))
 
   return (
     <>
@@ -64,8 +72,8 @@ export function NodePicker({ screen, title, items, onPick, onClose }: NodePicker
       <div className="fixed inset-0 z-40" onMouseDown={onClose} />
       <div
         data-canvas-overlay=""
-        className="fixed z-50 overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-900/97 shadow-2xl backdrop-blur animate-in fade-in zoom-in-95 duration-100"
-        style={{ left, top, width: WIDTH }}
+        className="fixed z-50 flex flex-col overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-900/97 shadow-2xl backdrop-blur animate-in fade-in zoom-in-95 duration-100"
+        style={{ left, top, width: WIDTH, height }}
         onMouseDown={(e) => e.stopPropagation()}
       >
         <p className="border-b border-zinc-800 px-3 pb-1.5 pt-2 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
@@ -98,7 +106,7 @@ export function NodePicker({ screen, title, items, onPick, onClose }: NodePicker
             className="h-9 w-full bg-transparent pl-9 pr-3 text-[12px] text-zinc-100 outline-none placeholder:text-zinc-600"
           />
         </div>
-        <div ref={listRef} className="max-h-[300px] overflow-y-auto py-1 scrollbar-thin">
+        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto py-1 scrollbar-thin">
           {filtered.length === 0 && (
             <p className="px-3 py-6 text-center text-[11px] text-zinc-600">
               没有匹配的节点

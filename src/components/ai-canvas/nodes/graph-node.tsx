@@ -94,10 +94,10 @@ function PortRow({
         position={side === 'left' ? Position.Left : Position.Right}
         id={port.id}
         className={cn(
-          '!h-3.5 !w-3.5 !rounded-full !border-2 !bg-zinc-900 transition-transform hover:!scale-125',
-          meta.ring,
-          side === 'left' ? '!-left-[13px]' : '!-right-[13px]',
-          !connected && 'opacity-70',
+          '!z-10 !h-[18px] !w-[18px] !cursor-crosshair !rounded-full !border-2 !border-zinc-950 shadow-[0_0_0_2px_rgba(255,255,255,0.25)] transition-transform hover:!scale-125',
+          meta.dot,
+          side === 'left' ? '!-left-[21px]' : '!-right-[21px]',
+          !connected && 'opacity-90',
         )}
         title={port.description ?? `${meta.label} · ${port.label}`}
       />
@@ -108,7 +108,6 @@ function PortRow({
           connected ? 'text-zinc-400' : 'text-zinc-600',
         )}
       >
-        <span className={cn('mr-1 inline-block h-1.5 w-1.5 rounded-full align-middle', meta.dot)} />
         {port.label}
         {port.required === true && side === 'left' && <span className="ml-0.5 text-rose-400/70">*</span>}
         {port.required !== true && side === 'left' && (
@@ -771,12 +770,12 @@ export const GraphNode = memo(function GraphNode({ id, type, data, selected }: N
           'pointer-events-none relative rounded-2xl border-2 border-dashed transition-colors',
           selected ? 'border-sky-400/70 bg-sky-500/[0.04]' : 'border-zinc-600/60 bg-zinc-500/[0.03]',
         )}
-        style={{ width: effWidth, height: effHeight ?? 420 }}
+        style={{ width: effWidth, height: effHeight ?? 320 }}
       >
         {resizer}
         {toolbar}
-        <div className="pointer-events-auto absolute left-0 top-0 flex max-w-full cursor-grab items-center gap-2 rounded-br-xl rounded-tl-2xl bg-zinc-900/85 px-3 py-1.5 active:cursor-grabbing">
-          <SquareDashed className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+        <div className="pointer-events-auto absolute left-0 top-0 flex min-w-[160px] max-w-full cursor-grab items-center gap-2 rounded-br-xl rounded-tl-2xl border-b border-r border-zinc-700/70 bg-zinc-900 px-3.5 py-2 shadow-lg active:cursor-grabbing [&_button]:!text-[13px] [&_input]:!text-[13px]">
+          <SquareDashed className="h-4 w-4 shrink-0 text-sky-300" />
           {labelEditor}
         </div>
       </div>
@@ -815,9 +814,9 @@ export const GraphNode = memo(function GraphNode({ id, type, data, selected }: N
             position={Position.Left}
             id={inp.id}
             className={cn(
-              '!h-3.5 !w-3.5 !rounded-full !border-2 !bg-zinc-900 transition-transform hover:!scale-125',
-              DATA_KIND_META[inp.kind].ring,
-              !connectedInputs.has(inp.id) && 'opacity-70',
+              '!z-10 !h-[18px] !w-[18px] !cursor-crosshair !rounded-full !border-2 !border-zinc-950 shadow-[0_0_0_2px_rgba(255,255,255,0.25)] transition-transform hover:!scale-125',
+              DATA_KIND_META[inp.kind].dot,
+              !connectedInputs.has(inp.id) && 'opacity-90',
             )}
             style={{ top: `${((i + 1) / (spec.inputs.length + 1)) * 100}%` }}
             title={`${DATA_KIND_META[inp.kind].label} · ${inp.label}`}
@@ -831,9 +830,9 @@ export const GraphNode = memo(function GraphNode({ id, type, data, selected }: N
             position={Position.Right}
             id={out.id}
             className={cn(
-              '!h-3.5 !w-3.5 !rounded-full !border-2 !bg-zinc-900 transition-transform hover:!scale-125',
-              DATA_KIND_META[out.kind].ring,
-              !connectedOutputs.has(out.id) && 'opacity-70',
+              '!z-10 !h-[18px] !w-[18px] !cursor-crosshair !rounded-full !border-2 !border-zinc-950 shadow-[0_0_0_2px_rgba(255,255,255,0.25)] transition-transform hover:!scale-125',
+              DATA_KIND_META[out.kind].dot,
+              !connectedOutputs.has(out.id) && 'opacity-90',
             )}
             style={{ top: `${((i + 1) / (visibleOutputs.length + 1)) * 100}%` }}
             title={`${DATA_KIND_META[out.kind].label} · ${out.label}`}
