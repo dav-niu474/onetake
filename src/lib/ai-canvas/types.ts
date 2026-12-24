@@ -93,6 +93,16 @@ export const RUN_STATE_META: Record<
 
 /* ---------------------------------- 节点数据 ---------------------------------- */
 
+/** 候选历史版本：一次生成落定的全部输出端口快照 */
+export interface OutputHistoryEntry {
+  outputs: Record<string, NodeOutput>
+  /** 落定时间戳（ms） */
+  at: number
+}
+
+/** 候选历史上限（超出丢弃最旧版本） */
+export const OUTPUT_HISTORY_LIMIT = 12
+
 export interface CanvasNodeData {
   label?: string
   params: Record<string, unknown>
@@ -100,12 +110,25 @@ export interface CanvasNodeData {
   stage?: string
   progress?: number
   error?: string
-  /** 每个输出端口的最新输出 */
+  /** 每个输出端口的最新输出（= 当前选中候选版本） */
   outputs: Record<string, NodeOutput>
   /** 已解析的上游输入（执行编排时写入，供预览节点展示） */
   inputs?: Record<string, NodeOutput>
   /** 上次运行耗时（ms） */
   durationMs?: number
+  /* ---- 无限画布迭代新增（全部可选，存量工作流无此字段时回退默认） ---- */
+  /** 用户缩放后的宽度（px）；缺失回退 spec.width */
+  width?: number
+  /** 用户缩放后的高度（px）；note/section 为精确高，普通节点为最小高 */
+  height?: number
+  /** 折叠：只留标题行（端口仍可连线） */
+  collapsed?: boolean
+  /** 绕过：执行时跳过本节点，上游输出直通下游同 kind 端口 */
+  bypass?: boolean
+  /** 候选历史（旧→新，上限 OUTPUT_HISTORY_LIMIT） */
+  outputHistory?: OutputHistoryEntry[]
+  /** 当前选中候选下标；缺失视为最新版 */
+  outputHistoryIndex?: number
   [key: string]: unknown
 }
 
@@ -147,6 +170,8 @@ export interface NodeSpec {
   executable: boolean
   /** 默认尺寸（React Flow） */
   width?: number
+  /** 默认高度（仅 note/section 等自由尺寸节点；普通节点高度随内容） */
+  height?: number
 }
 
 /* ---------------------------------- 节点注册表 ---------------------------------- */
@@ -646,6 +671,43 @@ export const NODE_SPECS: Record<string, NodeSpec> = {
     ],
     executable: false,
     width: 280,
+  },
+  note: {
+    type: 'note',
+    name: '便签',
+    description: '自由文本标注，不参与执行与连线',
+    icon: 'StickyNote',
+    accent: 'amber',
+    category: 'input',
+    inputs: [],
+    outputs: [],
+    params: [
+      {
+        key: 'text',
+        label: '便签内容',
+        type: 'textarea',
+        defaultValue: '',
+        placeholder: '写点想法、参数备忘、镜头说明…',
+        group: '内容',
+      },
+    ],
+    executable: false,
+    width: 240,
+    height: 170,
+  },
+  section: {
+    type: 'section',
+    name: '画框',
+    description: '大框标题区，框住一组节点做区域标注（置底，不拦截选区）',
+    icon: 'SquareDashed',
+    accent: 'zinc',
+    category: 'process',
+    inputs: [],
+    outputs: [],
+    params: [],
+    executable: false,
+    width: 640,
+    height: 420,
   },
 }
 

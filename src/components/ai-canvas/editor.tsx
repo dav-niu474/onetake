@@ -13,9 +13,13 @@ import {
   ReactFlowProvider,
   useReactFlow,
   useStore,
+  type Connection,
+  type Edge,
   type NodeTypes,
   type EdgeTypes,
+  type Viewport,
 } from '@xyflow/react'
+import { useShallow } from 'zustand/react/shallow'
 import '@xyflow/react/dist/style.css'
 import {
   Sparkles,
@@ -41,20 +45,34 @@ import {
   AlignHorizontalDistributeCenter,
   AlignVerticalDistributeCenter,
   AlignHorizontalJustifyCenter,
+  Keyboard,
+  Map as MapIcon,
+  Search,
+  UploadCloud,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { Node } from '@xyflow/react'
 import {
+  createNodeData,
   isConnectionValid,
   NODE_SPECS,
   NODE_TYPE_LIST,
   GROUP_COLORS,
   getGroupColor,
   type CanvasNodeData,
+  type DataKind,
 } from '@/lib/ai-canvas/types'
 import { useCanvasStore } from '@/lib/ai-canvas/store'
 import { runNode, runWorkflow, runGroup, runSelected } from '@/lib/ai-canvas/executor'
-import { saveWorkflow, openWorkflow } from '@/lib/ai-canvas/persistence'
+import {
+  saveWorkflow,
+  openWorkflow,
+  registerCanvasViewport,
+} from '@/lib/ai-canvas/persistence'
+import { NodePicker, type PickerItem } from './node-picker'
+import { ShortcutsHelp } from './shortcuts-help'
+import { CanvasSearch } from './canvas-search'
+import { AgentPanel } from './agent-panel'
 import { getAccent } from './nodes/accents'
 import { GraphNode } from './nodes/graph-node'
 import { CanvasEdge } from './canvas-edge'
@@ -81,25 +99,42 @@ interface MenuState {
   groupId?: string
 }
 
-function StatusBar() {
-  const nodes = useCanvasStore((s) => s.nodes)
-  const edges = useCanvasStore((s) => s.edges)
-  const groups = useCanvasStore((s) => s.groups)
+function StatusBar({
+  miniMapVisible,
+  onToggleMiniMap,
+  onOpenHelp,
+  onOpenSearch,
+}: {
+  miniMapVisible: boolean
+  onToggleMiniMap: () => void
+  onOpenHelp: () => void
+  onOpenSearch: () => void
+}) {
+  /* 订阅收窄：只订阅计数原始值，节点拖动/参数变化不重渲染状态栏 */
+  const nodeCount = useCanvasStore((s) => s.nodes.length)
+  const edgeCount = useCanvasStore((s) => s.edges.length)
+  const groupCount = useCanvasStore((s) => s.groups.length)
+  const successCount = useCanvasStore(
+    (s) => s.nodes.reduce((a, n) => a + (n.data.runState === 'success' ? 1 : 0), 0),
+  )
+  const runningCount = useCanvasStore(
+    (s) => s.nodes.reduce((a, n) => a + (n.data.runState === 'running' ? 1 : 0), 0),
+  )
+  const selectedCount = useCanvasStore(
+    (s) => s.nodes.reduce((a, n) => a + (n.selected ? 1 : 0), 0),
+  )
   const running = useCanvasStore((s) => s.running)
   const snapToGrid = useCanvasStore((s) => s.snapToGrid)
   const setSnapToGrid = useCanvasStore((s) => s.setSnapToGrid)
   const zoom = useStore((s) => s.transform[2])
   const { fitView } = useReactFlow()
-  const successCount = nodes.filter((n) => n.data.runState === 'success').length
-  const runningCount = nodes.filter((n) => n.data.runState === 'running').length
-  const selectedCount = nodes.filter((n) => n.selected).length
 
   return (
     <footer className="mt-auto flex h-7 shrink-0 items-center gap-4 border-t border-zinc-800/80 bg-zinc-950/95 px-4 text-[10px] text-zinc-500 backdrop-blur">
       <span className="flex items-center gap-1.5">
         <Layers className="h-3 w-3" />
-        {nodes.length} 节点 · {edges.length} 连线
-        {groups.length > 0 && <span className="text-zinc-400"> · {groups.length} 分组</span>}
+        {nodeCount} 节点 · {edgeCount} 连线
+        {groupCount > 0 && <span className="text-zinc-400"> · {groupCount} 分组</span>}
       </span>
       {selectedCount > 0 && (
         <span className="hidden text-zinc-400 sm:inline">已选 {selectedCount} 项</span>
@@ -115,9 +150,36 @@ function StatusBar() {
       {!running && successCount > 0 && (
         <span className="hidden text-emerald-400/80 sm:inline">✓ {successCount} 个节点已就绪</span>
       )}
-      <span className="ml-auto hidden sm:inline">
-        拖入节点 → 连线 → 点击「运行」生成 AI 视频
+      <span className="ml-auto hidden xl:inline">
+        双击空白 / Tab 添加节点 · 拖线到空白建下一步 · ? 查看快捷键
       </span>
+      <button
+        onClick={onOpenSearch}
+        className="flex items-center gap-1 rounded px-1.5 py-0.5 transition hover:bg-zinc-800 hover:text-zinc-300"
+        title="搜索节点（⌘F）"
+      >
+        <Search className="h-3 w-3" />
+        <span className="hidden lg:inline">搜节点</span>
+      </button>
+      <button
+        onClick={onToggleMiniMap}
+        className={cn(
+          'flex items-center gap-1 rounded px-1.5 py-0.5 transition hover:bg-zinc-800',
+          miniMapVisible ? 'text-amber-300' : 'text-zinc-500 hover:text-zinc-300',
+        )}
+        title="小地图开关（M）"
+      >
+        <MapIcon className="h-3 w-3" />
+        <span className="hidden lg:inline">小地图</span>
+      </button>
+      <button
+        onClick={onOpenHelp}
+        className="flex items-center gap-1 rounded px-1.5 py-0.5 transition hover:bg-zinc-800 hover:text-zinc-300"
+        title="快捷键面板（?）"
+      >
+        <Keyboard className="h-3 w-3" />
+        <span className="hidden lg:inline">快捷键</span>
+      </button>
       <button
         onClick={() => setSnapToGrid(!snapToGrid)}
         className={cn(
@@ -132,7 +194,7 @@ function StatusBar() {
       <button
         onClick={() => void fitView({ duration: 400, padding: 0.15 })}
         className="flex items-center gap-1 rounded px-1.5 py-0.5 transition hover:bg-zinc-800 hover:text-zinc-300"
-        title="适应视图"
+        title="适应视图（F）"
       >
         <Maximize className="h-3 w-3" />
         <span className="hidden sm:inline">适应视图</span>
@@ -150,10 +212,11 @@ function StatusBar() {
   )
 }
 
-/** 自动分层布局 */
+/** 自动分层布局（布局前 commit，整批移动可一次撤销） */
 function autoLayout() {
   const { nodes, edges } = useCanvasStore.getState()
   if (nodes.length === 0) return
+  useCanvasStore.getState().commit()
   const depth: Record<string, number> = {}
   nodes.forEach((n) => (depth[n.id] = 0))
   for (let i = 0; i < nodes.length; i++) {
@@ -178,9 +241,130 @@ function autoLayout() {
   })
 }
 
+/* ---------------- 无限画布手势层（A）辅助 ---------------- */
+
+interface PickerState {
+  screen: { x: number; y: number }
+  flow: { x: number; y: number }
+  title: string
+  items: PickerItem[]
+  /** connect-on-drop 上下文；普通添加为空 */
+  connect?: {
+    fromNodeId: string
+    fromHandleId: string
+    /** source=从输出口拖出建下游；target=从输入口拖出建上游 */
+    handleType: 'source' | 'target'
+    kind: DataKind
+  }
+}
+
+/** 内部复制标记：写入系统剪贴板，粘贴时区分「粘贴节点」与「粘贴文本」 */
+const NODE_CLIPBOARD_MARKER = '__onetake_canvas_nodes__'
+
+let localNodeCounter = 0
+function makeLocalNodeId() {
+  localNodeCounter += 1
+  return `n_${Date.now().toString(36)}_${localNodeCounter}_g`
+}
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  return (
+    !!el &&
+    (el.tagName === 'INPUT' ||
+      el.tagName === 'TEXTAREA' ||
+      el.tagName === 'SELECT' ||
+      el.isContentEditable)
+  )
+}
+
+function anyDialogOpen(): boolean {
+  const s = useCanvasStore.getState()
+  return s.libraryOpen || s.templatesOpen || s.assetsOpen || s.historyOpen || s.settingsOpen
+}
+
+/** 选中节点的上下游链路（双向 BFS）；无选中返回 null */
+function computeChain(
+  nodes: Node<CanvasNodeData>[],
+  edges: Edge[],
+): { nodeIds: Set<string>; edgeIds: Set<string> } | null {
+  const selected = nodes.filter((n) => n.selected).map((n) => n.id)
+  if (selected.length === 0) return null
+  const downstream = new Map<string, string[]>()
+  const upstream = new Map<string, string[]>()
+  edges.forEach((e) => {
+    downstream.set(e.source, [...(downstream.get(e.source) ?? []), e.target])
+    upstream.set(e.target, [...(upstream.get(e.target) ?? []), e.source])
+  })
+  const nodeIds = new Set<string>(selected)
+  const walk = (adj: Map<string, string[]>) => {
+    const queue = [...selected]
+    while (queue.length > 0) {
+      const cur = queue.shift()!
+      for (const next of adj.get(cur) ?? []) {
+        if (!nodeIds.has(next)) {
+          nodeIds.add(next)
+          queue.push(next)
+        }
+      }
+    }
+  }
+  walk(downstream)
+  walk(upstream)
+  const edgeIds = new Set(
+    edges
+      .filter((e) => nodeIds.has(e.source) && nodeIds.has(e.target))
+      .map((e) => e.id),
+  )
+  // 只有孤立选中节点（无任何连线）时不高亮降透明，避免单选就全画布变暗
+  if (edgeIds.size === 0) return null
+  return { nodeIds, edgeIds }
+}
+
+type MediaKind = 'image' | 'video' | 'audio'
+
+function mediaKindOf(file: File): MediaKind | 'text' | null {
+  if (file.type.startsWith('image/')) return 'image'
+  if (file.type.startsWith('video/')) return 'video'
+  if (file.type.startsWith('audio/')) return 'audio'
+  if (
+    file.type.startsWith('text/') ||
+    /\.(txt|md|markdown)$/i.test(file.name)
+  ) {
+    return 'text'
+  }
+  return null
+}
+
+/** 走现有 /api/uploads 契约（JSON { dataUrl } → { url }，与素材库一致） */
+async function uploadFileToCanvas(file: File): Promise<string> {
+  if (file.size > 80 * 1024 * 1024) throw new Error('文件过大（上限 80MB）')
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error('读取失败'))
+    reader.readAsDataURL(file)
+  })
+  const res = await fetch('/api/uploads', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dataUrl }),
+  })
+  const j = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(j.error || '上传失败')
+  return String(j.url)
+}
+
 function CanvasInner() {
   const wrapper = useRef<HTMLDivElement>(null)
-  const { screenToFlowPosition, getZoom } = useReactFlow()
+  const {
+    screenToFlowPosition,
+    getZoom,
+    fitView,
+    getViewport,
+    setViewport,
+    setCenter,
+  } = useReactFlow()
   const nodes = useCanvasStore((s) => s.nodes)
   const edges = useCanvasStore((s) => s.edges)
   const snapToGrid = useCanvasStore((s) => s.snapToGrid)
@@ -197,27 +381,252 @@ function CanvasInner() {
 
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [nodeDragging, setNodeDragging] = useState(false)
+  const [picker, setPicker] = useState<PickerState | null>(null)
+  const [helpOpen, setHelpOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [miniMapVisible, setMiniMapVisible] = useState(true)
+  const [agentOpen, setAgentOpen] = useState(false)
+  const [fileDragOver, setFileDragOver] = useState(false)
   const selectedNodeCount = useCanvasStore(
     (s) => s.nodes.reduce((acc, n) => acc + (n.selected ? 1 : 0), 0),
   )
+  /** 最近鼠标位置（屏幕坐标）：Tab/N/单键在光标处建节点 */
+  const mouseRef = useRef<{ x: number; y: number } | null>(null)
+  /** 视口恢复/程序化移动期间抑制「视口变化自动保存」 */
+  const suppressViewportSaveUntil = useRef(0)
+  const lastViewportRef = useRef<Viewport | null>(null)
+  const viewportSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  /** 粘贴兜底：Ctrl+V 后 paste 事件未触发时粘贴内部节点 */
+  const pasteFallbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  /* ---------- 拖拽添加 ---------- */
+  /* ---------- 选中链路高亮：链外节点/边降透明（仅展示态，不写 store） ---------- */
+  const { displayNodes, displayEdges } = useMemo(() => {
+    const chain = computeChain(nodes, edges)
+    if (!chain) return { displayNodes: nodes, displayEdges: edges }
+    return {
+      displayNodes: nodes.map((n) =>
+        chain.nodeIds.has(n.id)
+          ? n
+          : { ...n, style: { ...n.style, opacity: 0.22 } },
+      ),
+      displayEdges: edges.map((e) =>
+        chain.edgeIds.has(e.id)
+          ? e
+          : { ...e, data: { ...(e.data as object | undefined), dimmed: true } },
+      ),
+    }
+  }, [nodes, edges])
+
+  /* ---------- 视口持久化句柄注册（必须在首次自动载入之前） ---------- */
+  useEffect(() => {
+    return registerCanvasViewport({
+      get: () => getViewport(),
+      set: (vp) => {
+        suppressViewportSaveUntil.current = Date.now() + 800
+        lastViewportRef.current = vp
+        void setViewport(vp, { duration: 0 })
+      },
+      fit: () => {
+        suppressViewportSaveUntil.current = Date.now() + 800
+        void fitView({ padding: 0.15, duration: 300 })
+      },
+    })
+  }, [getViewport, setViewport, fitView])
+
+  const onMoveEnd = useCallback(
+    (_e: unknown, viewport: Viewport) => {
+      const last = lastViewportRef.current
+      lastViewportRef.current = viewport
+      if (Date.now() < suppressViewportSaveUntil.current) return
+      if (
+        last &&
+        Math.abs(last.x - viewport.x) < 0.5 &&
+        Math.abs(last.y - viewport.y) < 0.5 &&
+        Math.abs(last.zoom - viewport.zoom) < 0.001
+      ) {
+        return
+      }
+      // 仅视口变化也落盘（轻量保存不截缩略图）；有未保存编辑时自动保存会带上视口。
+      // 捕获此刻的工作流 id：2s 内若已切换工作流，绝不能拿旧视口去存新画布
+      const capturedId = useCanvasStore.getState().workflow.id
+      if (!capturedId) return
+      if (viewportSaveTimer.current) clearTimeout(viewportSaveTimer.current)
+      viewportSaveTimer.current = setTimeout(() => {
+        const st = useCanvasStore.getState()
+        if (
+          st.workflow.id === capturedId &&
+          !st.dirty &&
+          !st.running &&
+          !st.saving
+        ) {
+          void saveWorkflow({ skipThumbnail: true })
+        }
+      }, 2000)
+    },
+    [],
+  )
+
+  /* ---------- 落点工具 ---------- */
+  const centerScreen = useCallback(() => {
+    const rect = wrapper.current?.getBoundingClientRect()
+    return rect
+      ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+      : { x: window.innerWidth / 2, y: window.innerHeight / 2 }
+  }, [])
+
+  const cursorScreen = useCallback(() => mouseRef.current ?? centerScreen(), [centerScreen])
+
+  const addNodeAt = useCallback(
+    (type: string, flow: { x: number; y: number }) => {
+      const id = addNode(type, flow)
+      if (id) {
+        useCanvasStore.getState().onNodesChange(
+          useCanvasStore
+            .getState()
+            .nodes.map((n) => ({
+              id: n.id,
+              type: 'select' as const,
+              selected: n.id === id,
+            })),
+        )
+        // 落点在分组框内则自动加入该分组
+        useCanvasStore.getState().syncGroupMemberships([id])
+      }
+      return id
+    },
+    [addNode],
+  )
+
+  const openAddPicker = useCallback(
+    (screen: { x: number; y: number }) => {
+      setMenu(null)
+      setPicker({
+        screen,
+        flow: screenToFlowPosition(screen),
+        title: '添加节点',
+        items: NODE_TYPE_LIST.map((spec) => ({ spec })),
+      })
+    },
+    [screenToFlowPosition],
+  )
+
+  /* ---------- 文件拖入 / 粘贴成节点 ---------- */
+  const createMediaNode = useCallback(
+    (kind: MediaKind, url: string, name: string, flow: { x: number; y: number }) => {
+      const store = useCanvasStore.getState()
+      if (kind === 'image') {
+        const id = store.addNode('imageUpload', flow)
+        if (!id) return
+        store.updateNodeData(id, { label: name || '图片上传' })
+        store.setNodeOutput(id, 'image', {
+          kind: 'image',
+          url,
+          meta: { source: 'upload' },
+        })
+        store.setNodeRunState(id, 'success', { stage: '上传就绪', progress: 100 })
+        store.syncGroupMemberships([id])
+        return
+      }
+      const id = store.addNode('asset', flow)
+      if (!id) return
+      store.updateNodeParam(id, 'assetKind', kind)
+      store.updateNodeParam(id, 'assetUrl', url)
+      store.updateNodeParam(id, 'assetName', name)
+      store.updateNodeData(id, { label: name || '素材引用' })
+      store.setNodeOutput(id, kind, { kind, url, meta: { source: 'upload' } })
+      store.setNodeRunState(id, 'success', { stage: '素材就绪', progress: 100 })
+      store.syncGroupMemberships([id])
+    },
+    [],
+  )
+
+  const createPromptNode = useCallback(
+    (text: string, flow: { x: number; y: number }) => {
+      const store = useCanvasStore.getState()
+      const id = store.addNode('prompt', flow)
+      if (!id) return
+      store.updateNodeParam(id, 'text', text)
+      store.syncGroupMemberships([id])
+    },
+    [],
+  )
+
+  const handleFiles = useCallback(
+    async (files: File[], baseFlow: { x: number; y: number }) => {
+      const store = useCanvasStore.getState()
+      const supported = files.filter((f) => mediaKindOf(f) !== null)
+      const unsupported = files.length - supported.length
+      if (unsupported > 0) {
+        store.showToast(
+          'error',
+          `${unsupported} 个文件不支持（仅图片 / 视频 / 音频 / 文本）`,
+        )
+      }
+      if (supported.length === 0) return
+      const media = supported.filter((f) => mediaKindOf(f) !== 'text')
+      if (media.length > 0) {
+        store.showToast('info', `正在上传 ${media.length} 个文件…`)
+      }
+      let ok = 0
+      // 串行上传：落点级联排布、失败逐个透传，不互相阻塞成败统计
+      for (let i = 0; i < supported.length; i++) {
+        const file = supported[i]
+        const kind = mediaKindOf(file)!
+        const flow = { x: baseFlow.x + i * 40, y: baseFlow.y + i * 40 }
+        try {
+          if (kind === 'text') {
+            if (file.size > 200 * 1024) throw new Error('文本文件过大（上限 200KB）')
+            createPromptNode(await file.text(), flow)
+          } else {
+            const url = await uploadFileToCanvas(file)
+            createMediaNode(kind, url, file.name, flow)
+          }
+          ok += 1
+        } catch (err) {
+          store.showToast(
+            'error',
+            `「${file.name}」${err instanceof Error ? err.message : '上传失败'}`,
+          )
+        }
+      }
+      if (ok > 0) store.showToast('success', `已添加 ${ok} 个素材节点`)
+    },
+    [createMediaNode, createPromptNode],
+  )
+
+  /* ---------- 拖拽添加（节点库 + 系统文件） ---------- */
   const onDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault()
-    e.dataTransfer.dropEffect = 'move'
+    // 拖到浮层面板（Agent/Inspector/picker 等）上不算拖入画布：不亮高亮、落点无效
+    if ((e.target as HTMLElement).closest('[data-canvas-overlay]')) {
+      e.dataTransfer.dropEffect = 'none'
+      setFileDragOver(false)
+      return
+    }
+    const isFile = Array.from(e.dataTransfer.types).includes('Files')
+    e.dataTransfer.dropEffect = isFile ? 'copy' : 'move'
+    if (isFile) setFileDragOver(true)
   }, [])
 
   const onDrop = useCallback(
     (e: React.DragEvent) => {
       e.preventDefault()
+      setFileDragOver(false)
+      // 落在浮层面板内（Agent/Inspector/picker 等）不建节点，避免文件/节点误落画布
+      if ((e.target as HTMLElement).closest('[data-canvas-overlay]')) return
+      const position = screenToFlowPosition({ x: e.clientX, y: e.clientY })
+      const files = Array.from(e.dataTransfer.files ?? [])
+      if (files.length > 0) {
+        void handleFiles(files, position)
+        return
+      }
       const type = e.dataTransfer.getData('application/ai-node')
       if (!type || !NODE_SPECS[type]) return
-      const position = screenToFlowPosition({ x: e.clientX, y: e.clientY })
       const id = addNode(type, position)
       // 落点在分组框内则自动加入该分组（与节点拖拽成员同步同一套几何逻辑）
       if (id) useCanvasStore.getState().syncGroupMemberships([id])
     },
-    [screenToFlowPosition, addNode],
+    [screenToFlowPosition, addNode, handleFiles],
   )
 
   /* ---------- 面板点击添加（画布中央） ---------- */
@@ -289,7 +698,13 @@ function CanvasInner() {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>
     const unsub = useCanvasStore.subscribe((s, prev) => {
-      if (s.dirty && !prev?.dirty && s.workflow.id) {
+      // 变脏、或已脏状态下又有新编辑（dirtyVersion 变化，含保存期间的编辑）都排程：
+      // 否则保存期间的编辑因 dirty 无 false→true 跳变而永远等不到下一次自动保存
+      if (
+        s.dirty &&
+        s.workflow.id &&
+        (!prev?.dirty || s.dirtyVersion !== prev.dirtyVersion)
+      ) {
         // 捕获发起时刻的工作流 id：若到点时画布已切换为其他工作流，
         // 绝不能用旧 id 保存新内容（会造成数据覆盖），直接放弃本次自动保存
         const capturedId = s.workflow.id
@@ -317,13 +732,14 @@ function CanvasInner() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const meta = e.ctrlKey || e.metaKey
-      const target = e.target as HTMLElement | null
-      const typing =
-        !!target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable)
-      if (meta && e.key === 's') {
+      const typing = isTypingTarget(e.target)
+      const key = e.key.toLowerCase()
+      if (meta && key === 'j') {
+        e.preventDefault()
+        setAgentOpen((v) => !v)
+        return
+      }
+      if (meta && key === 's') {
         e.preventDefault()
         void saveWorkflow()
         return
@@ -333,22 +749,66 @@ function CanvasInner() {
         void runWorkflow()
         return
       }
+      if (meta && key === 'f' && !typing) {
+        e.preventDefault()
+        setPicker(null)
+        setMenu(null)
+        setSearchOpen(true)
+        return
+      }
       if (typing) return
       const store = useCanvasStore.getState()
-      if (meta && !e.shiftKey && e.key.toLowerCase() === 'z') {
+      if (meta && !e.shiftKey && key === 'z') {
         e.preventDefault()
         store.undo()
-      } else if (
-        ((meta && e.shiftKey && e.key.toLowerCase() === 'z') ||
-          (meta && e.key.toLowerCase() === 'y'))
-      ) {
+        return
+      }
+      if ((meta && e.shiftKey && key === 'z') || (meta && key === 'y')) {
         e.preventDefault()
         store.redo()
-      } else if (meta && e.key.toLowerCase() === 'c') {
-        store.copySelection()
-      } else if (meta && e.key.toLowerCase() === 'v') {
-        store.pasteClipboard()
-      } else if (meta && e.key.toLowerCase() === 'g') {
+        return
+      }
+      if (meta && key === 'c') {
+        if (store.copySelection()) {
+          // 写入标记，粘贴时与系统剪贴板文本区分（失败则 paste 事件回退内部剪贴板）
+          void navigator.clipboard
+            ?.writeText(NODE_CLIPBOARD_MARKER)
+            .catch(() => undefined)
+        }
+        return
+      }
+      if (meta && key === 'v') {
+        // 不 preventDefault：paste 事件负责分流（文件/文本/节点）；
+        // 若 paste 事件未触发（系统剪贴板为空等），兜底粘贴内部节点
+        if (pasteFallbackTimer.current) clearTimeout(pasteFallbackTimer.current)
+        pasteFallbackTimer.current = setTimeout(() => {
+          useCanvasStore.getState().pasteClipboard()
+        }, 150)
+        return
+      }
+      if (meta && key === 'a') {
+        e.preventDefault()
+        store.onNodesChange(
+          store.nodes.map((n) => ({
+            id: n.id,
+            type: 'select' as const,
+            selected: !n.hidden,
+          })),
+        )
+        return
+      }
+      if (meta && key === 'd') {
+        e.preventDefault()
+        // 原地复制：内部剪贴板复制+粘贴（偏移 56px、保留内部连线、一次撤销）
+        if (store.copySelection()) {
+          void navigator.clipboard
+            ?.writeText(NODE_CLIPBOARD_MARKER)
+            .catch(() => undefined)
+          store.pasteClipboard()
+        }
+        return
+      }
+      if (meta && key === 'g') {
         e.preventDefault()
         if (e.shiftKey) {
           // Ctrl+Shift+G：解组当前选中分组（或包含所选节点的分组）
@@ -369,6 +829,7 @@ function CanvasInner() {
         }
         return
       }
+      if (meta || e.altKey) return
       if (e.key === 'Delete' || e.key === 'Backspace') {
         // 分组框选中时 Delete = 解组（保留节点）；节点选中时交由 React Flow 删除
         const st = useCanvasStore.getState()
@@ -380,12 +841,125 @@ function CanvasInner() {
       }
       if (e.key === 'Escape') {
         setMenu(null)
+        setPicker(null)
+        setSearchOpen(false)
+        setHelpOpen(false)
         useCanvasStore.getState().setSelectedGroupId(null)
+        return
+      }
+      /* 以下单键：对话框/浮层打开时不触发（避免与弹窗内操作冲突） */
+      if (anyDialogOpen() || picker || searchOpen) return
+      if (helpOpen && e.key !== '?') return
+      if (e.key === 'Tab') {
+        e.preventDefault()
+        openAddPicker(cursorScreen())
+        return
+      }
+      if (e.key === '?') {
+        e.preventDefault()
+        setHelpOpen((v) => !v)
+        return
+      }
+      if (e.shiftKey) return
+      const flowAtCursor = () => screenToFlowPosition(cursorScreen())
+      switch (key) {
+        case 'n':
+          openAddPicker(cursorScreen())
+          break
+        case 't':
+          addNodeAt('prompt', flowAtCursor())
+          break
+        case 'i':
+          addNodeAt('imageGen', flowAtCursor())
+          break
+        case 'v':
+          addNodeAt('textToVideo', flowAtCursor())
+          break
+        case 'u':
+          addNodeAt('imageUpload', flowAtCursor())
+          break
+        case 'f':
+          void fitView({ duration: 400, padding: 0.15 })
+          break
+        case 'm':
+          setMiniMapVisible((v) => !v)
+          break
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
+  }, [openAddPicker, cursorScreen, screenToFlowPosition, addNodeAt, fitView, picker, searchOpen, helpOpen])
+
+  /* ---------- 方向键微移（capture 抢占 React Flow 选区矩形的内置移动，统一 1px/10px） ---------- */
+  useEffect(() => {
+    const diffs: Record<string, { x: number; y: number }> = {
+      ArrowUp: { x: 0, y: -1 },
+      ArrowDown: { x: 0, y: 1 },
+      ArrowLeft: { x: -1, y: 0 },
+      ArrowRight: { x: 1, y: 0 },
+    }
+    const onKey = (e: KeyboardEvent) => {
+      const diff = diffs[e.key]
+      if (!diff || e.ctrlKey || e.metaKey || e.altKey) return
+      if (isTypingTarget(e.target) || anyDialogOpen()) return
+      const store = useCanvasStore.getState()
+      const selected = store.nodes.filter((n) => n.selected && !n.hidden)
+      if (selected.length === 0) return
+      e.preventDefault()
+      e.stopPropagation()
+      // 一次按键序列（长按 repeat）只入一次撤销栈
+      if (!e.repeat) store.commit()
+      const step = e.shiftKey ? 10 : 1
+      store.onNodesChange(
+        selected.map((n) => ({
+          id: n.id,
+          type: 'position' as const,
+          position: {
+            x: n.position.x + diff.x * step,
+            y: n.position.y + diff.y * step,
+          },
+        })),
+      )
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [])
+
+  /* ---------- 粘贴分流：文件/图片 → 素材节点；文本 → 提示词节点；节点标记 → 内部粘贴 ---------- */
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if (pasteFallbackTimer.current) {
+        clearTimeout(pasteFallbackTimer.current)
+        pasteFallbackTimer.current = null
+      }
+      if (isTypingTarget(e.target) || anyDialogOpen()) return
+      const data = e.clipboardData
+      if (!data) return
+      const files = Array.from(data.files ?? [])
+      const flow = screenToFlowPosition(cursorScreen())
+      if (files.length > 0) {
+        e.preventDefault()
+        void handleFiles(files, flow)
+        return
+      }
+      const text = data.getData('text/plain')
+      if (text === NODE_CLIPBOARD_MARKER) {
+        e.preventDefault()
+        useCanvasStore.getState().pasteClipboard()
+        return
+      }
+      if (text.trim()) {
+        e.preventDefault()
+        createPromptNode(text, flow)
+        useCanvasStore.getState().showToast('success', '已粘贴为提示词节点')
+        return
+      }
+      // 系统剪贴板为空：回退内部节点粘贴
+      useCanvasStore.getState().pasteClipboard()
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [screenToFlowPosition, cursorScreen, handleFiles, createPromptNode])
 
   /* ---------- Toast ---------- */
   useEffect(() => {
@@ -502,17 +1076,253 @@ function CanvasInner() {
 
   /* ---------- 连线校验 ---------- */
   const isValidConnection = useCallback(
-    (conn: { source: string; target: string; sourceHandle: string | null; targetHandle: string | null }) => {
+    (conn: Connection | Edge) => {
       const src = useCanvasStore.getState().nodes.find((n) => n.id === conn.source)
       const tgt = useCanvasStore.getState().nodes.find((n) => n.id === conn.target)
       if (!src || !tgt || src.id === tgt.id) return false
       return isConnectionValid(
-        { type: src.type as string, handleId: conn.sourceHandle },
-        { type: tgt.type as string, handleId: conn.targetHandle },
+        { type: src.type as string, handleId: conn.sourceHandle ?? null },
+        { type: tgt.type as string, handleId: conn.targetHandle ?? null },
         src.data,
       )
     },
     [],
+  )
+
+  /* ---------- connect-on-drop：拖线落空白弹「下一步」 ---------- */
+  const onConnectEnd = useCallback(
+    (
+      event: MouseEvent | TouchEvent,
+      connectionState: {
+        isValid: boolean | null
+        fromNode: { id: string } | null
+        fromHandle: { id?: string | null; type?: string } | null
+        toNode: unknown
+        toHandle: unknown
+      },
+    ) => {
+      // 落在节点/端口上（含校验失败）不弹菜单，只处理落空白
+      if (connectionState.isValid !== null || connectionState.toNode || connectionState.toHandle) {
+        return
+      }
+      const target = event.target as HTMLElement | null
+      if (!target?.classList?.contains('react-flow__pane')) return
+      const fromNodeId = connectionState.fromNode?.id
+      const fromHandleId = connectionState.fromHandle?.id
+      const handleType = connectionState.fromHandle?.type
+      if (!fromNodeId || !fromHandleId || (handleType !== 'source' && handleType !== 'target')) {
+        return
+      }
+      const fromNode = useCanvasStore.getState().nodes.find((n) => n.id === fromNodeId)
+      const fromSpec = NODE_SPECS[fromNode?.type ?? '']
+      if (!fromNode || !fromSpec) return
+      const port =
+        handleType === 'source'
+          ? fromSpec.outputs.find((o) => o.id === fromHandleId)
+          : fromSpec.inputs.find((i) => i.id === fromHandleId)
+      if (!port) return
+      const kind = port.kind
+      // 按数据类型过滤：输出口拖出→能接该类型的输入节点；输入口拖出→能产该类型的输出节点
+      const items: PickerItem[] = NODE_TYPE_LIST.flatMap((spec) => {
+        if (handleType === 'source') {
+          const inp = spec.inputs.find((i) => i.kind === kind)
+          return inp ? [{ spec, portLabel: inp.label, portKind: kind }] : []
+        }
+        const out = spec.outputs.find((o) => o.kind === kind)
+        return out ? [{ spec, portLabel: out.label, portKind: kind }] : []
+      })
+      if (items.length === 0) {
+        showToast('info', `没有可连接的${kind === 'text' ? '文本' : ''}节点`)
+        return
+      }
+      const point =
+        'changedTouches' in event
+          ? { x: event.changedTouches[0].clientX, y: event.changedTouches[0].clientY }
+          : { x: event.clientX, y: event.clientY }
+      setMenu(null)
+      setPicker({
+        screen: point,
+        flow: screenToFlowPosition(point),
+        title:
+          handleType === 'source'
+            ? `下一步 · 接「${fromNode.data.label ?? fromSpec.name}」的输出`
+            : `上一步 · 为「${fromNode.data.label ?? fromSpec.name}」提供输入`,
+        items,
+        connect: { fromNodeId, fromHandleId, handleType, kind },
+      })
+    },
+    [screenToFlowPosition, showToast],
+  )
+
+  /** picker 选中：普通添加，或建节点+自动连线（整批一次 commit，可一次撤销） */
+  const onPickerPick = useCallback(
+    (item: PickerItem) => {
+      const current = picker
+      setPicker(null)
+      if (!current) return
+      if (!current.connect) {
+        addNodeAt(item.spec.type, current.flow)
+        return
+      }
+      const { fromNodeId, fromHandleId, handleType, kind } = current.connect
+      const store = useCanvasStore.getState()
+      const fromNode = store.nodes.find((n) => n.id === fromNodeId)
+      if (!fromNode) return
+      const width = item.spec.width ?? 300
+      const position =
+        handleType === 'source'
+          ? { x: current.flow.x, y: current.flow.y - 40 }
+          : { x: current.flow.x - width, y: current.flow.y - 40 }
+      const data = createNodeData(item.spec.type)
+      // 素材引用反向建上游时激活与目标类型匹配的输出端口
+      if (item.spec.type === 'asset') data.params.assetKind = kind
+      const newId = makeLocalNodeId()
+      const newNode: Node<CanvasNodeData> = {
+        id: newId,
+        type: item.spec.type,
+        position,
+        data,
+        selected: true,
+      }
+      const targetPort =
+        handleType === 'source'
+          ? item.spec.inputs.find((i) => i.kind === kind)
+          : null
+      const sourcePort =
+        handleType === 'target'
+          ? item.spec.outputs.find((o) => o.kind === kind)
+          : null
+      const conn: Connection =
+        handleType === 'source'
+          ? {
+              source: fromNodeId,
+              sourceHandle: fromHandleId,
+              target: newId,
+              targetHandle: targetPort?.id ?? null,
+            }
+          : {
+              source: newId,
+              sourceHandle: sourcePort?.id ?? null,
+              target: fromNodeId,
+              targetHandle: fromHandleId,
+            }
+      const srcData = handleType === 'source' ? fromNode.data : data
+      const srcType = handleType === 'source' ? (fromNode.type as string) : item.spec.type
+      const tgtType = handleType === 'source' ? item.spec.type : (fromNode.type as string)
+      if (
+        !isConnectionValid(
+          { type: srcType, handleId: conn.sourceHandle },
+          { type: tgtType, handleId: conn.targetHandle },
+          srcData,
+        )
+      ) {
+        showToast('error', '端口类型不匹配，无法连接')
+        return
+      }
+      store.commit()
+      const newEdge: Edge = {
+        id: `e_${conn.source}_${conn.sourceHandle}_${conn.target}_${conn.targetHandle}`,
+        source: conn.source,
+        sourceHandle: conn.sourceHandle,
+        target: conn.target,
+        targetHandle: conn.targetHandle,
+        type: 'canvas',
+      }
+      useCanvasStore.setState((s) => ({
+        nodes: [
+          ...s.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)),
+          newNode,
+        ],
+        // 同一目标输入端口仅保留一条连线（与 store.onConnect 同规则）
+        edges: [
+          ...s.edges.filter(
+            (e) => !(e.target === conn.target && e.targetHandle === conn.targetHandle),
+          ),
+          newEdge,
+        ],
+        dirty: true,
+        selectedNodeId: newId,
+      }))
+      store.syncGroupMemberships([newId])
+    },
+    [picker, addNodeAt, showToast],
+  )
+
+  /* ---------- 边重连：拖端点改接，类型校验（与新建连线同规则） ---------- */
+  const onReconnect = useCallback(
+    (oldEdge: Edge, newConnection: Connection) => {
+      const store = useCanvasStore.getState()
+      const src = store.nodes.find((n) => n.id === newConnection.source)
+      const tgt = store.nodes.find((n) => n.id === newConnection.target)
+      if (!src || !tgt || src.id === tgt.id) return
+      const ok = isConnectionValid(
+        { type: src.type as string, handleId: newConnection.sourceHandle },
+        { type: tgt.type as string, handleId: newConnection.targetHandle },
+        src.data,
+      )
+      if (!ok) {
+        showToast('error', '端口类型不匹配，无法重连')
+        return
+      }
+      store.commit()
+      // oldEdge 可能来自 displayEdges、带链路高亮注入的瞬态 data.dimmed，
+      // 重连落 store 前剥离，避免发暗状态被持久化/长期残留
+      const { dimmed: _dimmed, ...restEdgeData } =
+        (oldEdge.data as Record<string, unknown> | undefined) ?? {}
+      useCanvasStore.setState((s) => ({
+        edges: [
+          ...s.edges.filter(
+            (e) =>
+              e.id !== oldEdge.id &&
+              !(
+                e.target === newConnection.target &&
+                e.targetHandle === newConnection.targetHandle
+              ),
+          ),
+          {
+            ...oldEdge,
+            data:
+              Object.keys(restEdgeData).length > 0 ? restEdgeData : undefined,
+            id: `e_${newConnection.source}_${newConnection.sourceHandle}_${newConnection.target}_${newConnection.targetHandle}`,
+            source: newConnection.source,
+            sourceHandle: newConnection.sourceHandle,
+            target: newConnection.target,
+            targetHandle: newConnection.targetHandle,
+            type: 'canvas',
+            selected: true,
+          },
+        ],
+        dirty: true,
+      }))
+    },
+    [showToast],
+  )
+
+  /* ---------- ⌘F 搜索定位 ---------- */
+  const locateNode = useCallback(
+    (nodeId: string) => {
+      const store = useCanvasStore.getState()
+      const node = store.nodes.find((n) => n.id === nodeId)
+      setSearchOpen(false)
+      if (!node) return
+      store.onNodesChange(
+        store.nodes.map((n) => ({
+          id: n.id,
+          type: 'select' as const,
+          selected: n.id === nodeId,
+        })),
+      )
+      const w = node.measured?.width ?? node.width ?? NODE_SPECS[node.type ?? '']?.width ?? 300
+      const h = node.measured?.height ?? node.height ?? 160
+      void setCenter(node.position.x + w / 2, node.position.y + h / 2, {
+        zoom: Math.min(1.2, Math.max(getZoom(), 0.85)),
+        duration: 450,
+      })
+      if (node.hidden) {
+        showToast('info', '该节点在折叠分组内，已定位到其位置')
+      }
+    },
+    [setCenter, getZoom, showToast],
   )
 
   return (
@@ -520,15 +1330,39 @@ function CanvasInner() {
       <TopBar />
       <div className="relative flex min-h-0 flex-1">
         <Palette />
-        <div ref={wrapper} className="relative min-w-0 flex-1" onDrop={onDrop} onDragOver={onDragOver}>
-          <ReactFlow<CanvasNodeData>
-            nodes={nodes}
-            edges={edges}
+        <div
+          ref={wrapper}
+          className="relative min-w-0 flex-1"
+          onDrop={onDrop}
+          onDragOver={onDragOver}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as globalThis.Node | null)) {
+              setFileDragOver(false)
+            }
+          }}
+          onMouseMove={(e) => {
+            mouseRef.current = { x: e.clientX, y: e.clientY }
+          }}
+          onDoubleClick={(e) => {
+            // 双击空白落点搜索添加（节点/控件上的双击不触发）
+            const t = e.target as HTMLElement
+            if (t.classList.contains('react-flow__pane')) {
+              openAddPicker({ x: e.clientX, y: e.clientY })
+            }
+          }}
+        >
+          <ReactFlow<Node<CanvasNodeData>, Edge>
+            nodes={displayNodes}
+            edges={displayEdges}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
+            onConnectEnd={onConnectEnd}
+            onReconnect={onReconnect}
+            edgesReconnectable
+            onlyRenderVisibleElements
             isValidConnection={isValidConnection}
             snapToGrid={snapToGrid}
             snapGrid={[16, 16]}
@@ -545,7 +1379,11 @@ function CanvasInner() {
               closeMenu()
               useCanvasStore.getState().setSelectedGroupId(null)
             }}
-            onMoveStart={closeMenu}
+            onMoveStart={() => {
+              closeMenu()
+              setPicker(null)
+            }}
+            onMoveEnd={onMoveEnd}
             onNodeClick={() => useCanvasStore.getState().setSelectedGroupId(null)}
             onNodeContextMenu={(e, node) => {
               e.preventDefault()
@@ -557,8 +1395,16 @@ function CanvasInner() {
             }}
             onNodeDragStart={() => {
               closeMenu()
+              setPicker(null)
+              // 拖拽开始入撤销栈：整段拖动可一次撤销
+              useCanvasStore.getState().commit()
               setNodeDragging(true)
             }}
+            onSelectionDragStart={() => {
+              useCanvasStore.getState().commit()
+              setNodeDragging(true)
+            }}
+            onSelectionDragStop={() => setNodeDragging(false)}
             onNodeDrag={onNodeDrag}
             onNodeDragStop={(_e, node, draggedNodes) => {
               setNodeDragging(false)
@@ -581,11 +1427,12 @@ function CanvasInner() {
             multiSelectionKeyCode={['Shift', 'Meta']}
             selectionOnDrag
             panOnDrag={[1, 2]}
+            panActivationKeyCode="Space"
             panOnScroll
             zoomOnDoubleClick={false}
             colorMode="dark"
-            minZoom={0.2}
-            maxZoom={2.2}
+            minZoom={0.05}
+            maxZoom={4}
             proOptions={{ hideAttribution: false }}
             className="canvas-bg"
           >
@@ -607,6 +1454,7 @@ function CanvasInner() {
               position="bottom-right"
               className="!mb-10 !shadow-none"
             />
+            {miniMapVisible && (
             <MiniMap
               pannable
               zoomable
@@ -629,7 +1477,33 @@ function CanvasInner() {
               }}
               nodeStrokeWidth={2}
             />
+            )}
           </ReactFlow>
+
+          {/* 文件拖入高亮 */}
+          {fileDragOver && (
+            <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-amber-400/60 bg-amber-500/[0.06]">
+              <span className="flex items-center gap-2 rounded-xl bg-zinc-950/85 px-4 py-2.5 text-[12px] font-medium text-amber-200 shadow-2xl">
+                <UploadCloud className="h-4 w-4" />
+                松开以添加为素材节点（图片 / 视频 / 音频 / 文本）
+              </span>
+            </div>
+          )}
+
+          {/* 落点节点选择器 / 拖线下一步菜单 */}
+          {picker && (
+            <NodePicker
+              screen={picker.screen}
+              title={picker.title}
+              items={picker.items}
+              onPick={onPickerPick}
+              onClose={() => setPicker(null)}
+            />
+          )}
+          {searchOpen && (
+            <CanvasSearch onClose={() => setSearchOpen(false)} onLocate={locateNode} />
+          )}
+          {helpOpen && <ShortcutsHelp onClose={() => setHelpOpen(false)} />}
 
           {/* 拖拽对齐参考线（overlay，pointer-events-none 不拦截事件） */}
           <AlignmentGuides />
@@ -639,6 +1513,18 @@ function CanvasInner() {
 
           {/* 右侧 Inspector 属性面板（选中单个节点时） */}
           <Inspector />
+
+          {/* Agent 对话驱动画布（⌘J 开关） */}
+          <AgentPanel open={agentOpen} onClose={() => setAgentOpen(false)} />
+          {!agentOpen && (
+            <button
+              onClick={() => setAgentOpen(true)}
+              title="Agent 驱动画布（Ctrl/⌘+J）"
+              className="absolute bottom-4 right-4 z-30 flex items-center gap-1.5 rounded-xl border border-fuchsia-500/40 bg-zinc-950/85 px-3 py-2 text-[12px] font-medium text-fuchsia-200 shadow-2xl backdrop-blur transition hover:bg-fuchsia-500/15"
+            >
+              <Sparkles className="h-4 w-4" /> Agent
+            </button>
+          )}
 
           {/* 空画布引导 */}
           {nodes.length === 0 && (
@@ -661,7 +1547,7 @@ function CanvasInner() {
                 </button>
                 <p className="mt-1 flex items-center gap-1 text-[10px] text-zinc-600">
                   <MousePointer2 className="h-3 w-3" />
-                  也可以在画布任意处右键添加节点
+                  双击空白 / Tab 搜索添加 · 拖入文件成素材 · ? 查看快捷键
                 </p>
               </div>
             </div>
@@ -670,6 +1556,7 @@ function CanvasInner() {
           {/* 右键菜单 */}
           {menu && (
             <div
+              data-canvas-overlay=""
               className="fixed z-50 w-52 overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-900/97 py-1 shadow-2xl backdrop-blur"
               style={{
                 left: Math.min(menu.screen.x, window.innerWidth - 220),
@@ -749,7 +1636,12 @@ function CanvasInner() {
           )}
         </div>
       </div>
-      <StatusBar />
+      <StatusBar
+        miniMapVisible={miniMapVisible}
+        onToggleMiniMap={() => setMiniMapVisible((v) => !v)}
+        onOpenHelp={() => setHelpOpen(true)}
+        onOpenSearch={() => setSearchOpen(true)}
+      />
       <LibraryDialog />
       <TemplatesDialog />
       <AssetsDialog />
@@ -799,6 +1691,8 @@ function NodeMenuItems({
 }) {
   const node = useCanvasStore((s) => s.nodes.find((n) => n.id === nodeId))
   const groups = useCanvasStore((s) => s.groups)
+  const removeNode = useCanvasStore((s) => s.removeNode)
+  const duplicateNode = useCanvasStore((s) => s.duplicateNode)
   if (!node) return null
   const spec = NODE_SPECS[node.type ?? '']
   const ownGroup = groups.find((g) => g.nodeIds.includes(nodeId))
@@ -1094,14 +1988,16 @@ function alignSelected(mode: 'left' | 'top' | 'hdist' | 'vdist') {
  * 提供编组 / 运行所选 / 批量加入分组 / 对齐分布 / 删除；拖拽过程中隐藏避免闪烁。
  */
 function MultiSelectToolbar({ dragging }: { dragging: boolean }) {
-  const nodes = useCanvasStore((s) => s.nodes)
+  /* 订阅收窄：只订阅选中节点（shallow 比较），无关节点变化不重渲染 */
+  const selected = useCanvasStore(
+    useShallow((s) => s.nodes.filter((n) => n.selected)),
+  )
   const groups = useCanvasStore((s) => s.groups)
   const removeNode = useCanvasStore((s) => s.removeNode)
   const transform = useStore((s) => s.transform)
   const [groupMenuOpen, setGroupMenuOpen] = useState(false)
   const [alignMenuOpen, setAlignMenuOpen] = useState(false)
 
-  const selected = useMemo(() => nodes.filter((n) => n.selected), [nodes])
   const bounds = useMemo(() => {
     if (selected.length < 2) return null
     let minX = Infinity
@@ -1131,8 +2027,7 @@ function MultiSelectToolbar({ dragging }: { dragging: boolean }) {
 
   return (
     <div
-      nodrag=""
-      className="absolute z-20 flex animate-in fade-in slide-in-from-bottom-1 items-center gap-0.5 rounded-xl border border-zinc-700/80 bg-zinc-900/95 p-1 shadow-2xl backdrop-blur duration-150"
+      className="nodrag absolute z-20 flex animate-in fade-in slide-in-from-bottom-1 items-center gap-0.5 rounded-xl border border-zinc-700/80 bg-zinc-900/95 p-1 shadow-2xl backdrop-blur duration-150"
       style={{
         left: Math.max(8, left),
         top: Math.max(8, top),

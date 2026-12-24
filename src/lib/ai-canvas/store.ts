@@ -19,6 +19,7 @@ import {
   createNodeData,
   isConnectionValid,
   NODE_SPECS,
+  OUTPUT_HISTORY_LIMIT,
   type CanvasNodeData,
   type NodeOutput,
   type RunState,
@@ -82,6 +83,11 @@ export interface CanvasStore {
   /* 工作流元信息 */
   workflow: WorkflowMeta
   dirty: boolean
+  /**
+   * 脏版本计数：每次产生未保存编辑 +1（见文件末尾订阅）。
+   * 保存开始时捕获、markSaved 时比对——保存期间的新编辑不会被误清 dirty。
+   */
+  dirtyVersion: number
   saving: boolean
 
   /* 运行状态 */
@@ -147,12 +153,23 @@ export interface CanvasStore {
     extra?: Partial<CanvasNodeData>,
   ) => void
   setNodeOutput: (id: string, handleId: string, output: NodeOutput) => void
+  /** 切换当前候选版本（outputs 同步为该版本快照，下游引用选中版） */
+  selectOutputVersion: (id: string, index: number) => void
   clearAllRunStates: () => void
   setEdges: (edges: Edge[]) => void
 
   setWorkflow: (meta: Partial<WorkflowMeta>) => void
   loadGraph: (graph: GraphPayload, meta?: Partial<WorkflowMeta>) => void
-  markSaved: (id: string, updatedAt?: string) => void
+  /**
+   * expected 为保存开始时捕获的 {workflowId, dirtyVersion}：
+   * 当前 workflow.id 已变（切换工作流）则整体不标记；dirtyVersion 已变
+   * （保存期间有新编辑）则只回填 id、保留 dirty 等待下一次保存。
+   */
+  markSaved: (
+    id: string,
+    updatedAt?: string,
+    expected?: { workflowId: string | null; dirtyVersion: number },
+  ) => void
   setSaving: (v: boolean) => void
   setDirty: (v: boolean) => void
 
@@ -289,6 +306,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
 
   workflow: { id: null, name: '未命名工作流' },
   dirty: false,
+  dirtyVersion: 0,
   saving: false,
 
   running: false,
@@ -524,6 +542,8 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
       type,
       position,
       data: createNodeData(type),
+      // 画框置底：框住的节点与连线始终在其上方
+      ...(type === 'section' ? { zIndex: -1 } : {}),
       // selected: true,
     }
     get().commit()
@@ -562,6 +582,9 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
         ...structuredClone(src.data),
         runState: 'idle',
         outputs: {},
+        // 副本不继承候选历史（输出已清空，历史与当前输出必须一致）
+        outputHistory: undefined,
+        outputHistoryIndex: undefined,
         error: undefined,
         progress: 0,
       },
@@ -593,7 +616,14 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
         // 素材引用节点切换类型时清空输出（旧输出类型已不匹配）
         const assetReset: Partial<CanvasNodeData> =
           n.type === 'asset' && key === 'assetKind'
-            ? { outputs: {}, runState: 'idle' as RunState, stage: undefined, progress: 0 }
+            ? {
+                outputs: {},
+                outputHistory: undefined,
+                outputHistoryIndex: undefined,
+                runState: 'idle' as RunState,
+                stage: undefined,
+                progress: 0,
+              }
             : {}
         return {
           ...n,
@@ -616,19 +646,74 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
       ),
     })),
 
+  /**
+   * 写输出并追加候选历史：
+   * - 存量节点（有 outputs 无历史）首次新生成时，先把旧输出播种为首个候选，不丢旧结果
+   * - 同一次生成的多个端口在 2s 内连续写入，合并进同一候选版本（不产生半成品版本）
+   * - 与当前版本完全相同的输出不重复入历史（如任务恢复回填）
+   * - 上限 OUTPUT_HISTORY_LIMIT，超出丢弃最旧
+   */
   setNodeOutput: (id, handleId, output) =>
     set((s) => ({
-      nodes: s.nodes.map((n) =>
-        n.id === id
-          ? {
-              ...n,
-              data: {
-                ...n.data,
-                outputs: { ...n.data.outputs, [handleId]: output },
-              },
-            }
-          : n,
-      ),
+      nodes: s.nodes.map((n) => {
+        if (n.id !== id) return n
+        const prevOutputs = n.data.outputs ?? {}
+        const outputs = { ...prevOutputs, [handleId]: output }
+        const now = Date.now()
+        let history = [...(n.data.outputHistory ?? [])]
+        if (history.length === 0 && Object.keys(prevOutputs).length > 0) {
+          history = [{ outputs: prevOutputs, at: now - 1 }]
+        }
+        const last = history[history.length - 1]
+        const sameAsLast =
+          last && JSON.stringify(last.outputs) === JSON.stringify(outputs)
+        if (sameAsLast) {
+          // 内容未变：仅同步 outputs，不新增候选
+        } else if (
+          last &&
+          n.data.outputHistory?.length &&
+          now - last.at < 2000 &&
+          !(handleId in last.outputs)
+        ) {
+          // 同批多端口写入：仅不同端口并入最新候选（播种的旧候选 at=now-1 时不合并，
+          // 靠 outputHistory 存在性区分）；同端口覆写是新一次生成，必须新起候选版本，
+          // 否则 2s 内快速重跑会把上一版候选悄悄改掉、选优无从回退
+          history[history.length - 1] = { outputs, at: now }
+        } else {
+          history.push({ outputs, at: now })
+        }
+        if (history.length > OUTPUT_HISTORY_LIMIT) {
+          history = history.slice(history.length - OUTPUT_HISTORY_LIMIT)
+        }
+        return {
+          ...n,
+          data: {
+            ...n.data,
+            outputs,
+            outputHistory: history,
+            outputHistoryIndex: history.length - 1,
+          },
+        }
+      }),
+    })),
+
+  selectOutputVersion: (id, index) =>
+    set((s) => ({
+      nodes: s.nodes.map((n) => {
+        if (n.id !== id) return n
+        const history = n.data.outputHistory ?? []
+        if (history.length === 0) return n
+        const idx = Math.min(Math.max(0, index), history.length - 1)
+        return {
+          ...n,
+          data: {
+            ...n.data,
+            outputs: structuredClone(history[idx].outputs),
+            outputHistoryIndex: idx,
+          },
+        }
+      }),
+      dirty: true,
     })),
 
   clearAllRunStates: () =>
@@ -847,11 +932,12 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
       groups.filter((g) => g.collapsed).flatMap((g) => g.nodeIds),
     )
     set((s) => ({
-      nodes: collapsedIds.size
-        ? (graph.nodes ?? []).map((n) =>
-            collapsedIds.has(n.id) ? { ...n, hidden: true } : n,
-          )
-        : graph.nodes ?? [],
+      // 画框置底归一化（持久化不存 zIndex，载入时按类型补回；存量无 section 不受影响）
+      nodes: (graph.nodes ?? []).map((n) => ({
+        ...n,
+        ...(n.type === 'section' && n.zIndex === undefined ? { zIndex: -1 } : {}),
+        ...(collapsedIds.has(n.id) ? { hidden: true } : {}),
+      })),
       edges: graph.edges ?? [],
       groups,
       selectedGroupId: null,
@@ -864,12 +950,18 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     }))
   },
 
-  markSaved: (id, updatedAt) =>
-    set((s) => ({
-      workflow: { ...s.workflow, id, updatedAt },
-      dirty: false,
-      saving: false,
-    })),
+  markSaved: (id, updatedAt, expected) =>
+    set((s) => {
+      // 保存期间已切换到其他工作流：绝不把旧 id / 已保存状态写到新画布上
+      if (expected && s.workflow.id !== expected.workflowId) return s
+      return {
+        workflow: { ...s.workflow, id, updatedAt },
+        // 保存期间有新编辑（dirtyVersion 已变）：保留 dirty，由自动保存再存一轮
+        dirty:
+          expected && s.dirtyVersion !== expected.dirtyVersion ? s.dirty : false,
+        saving: false,
+      }
+    }),
 
   setSaving: (v) => set({ saving: v }),
   setDirty: (v) => set({ dirty: v }),
@@ -895,6 +987,25 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
   showToast: (type, message) => set({ toast: { type, message } }),
   clearToast: () => set({ toast: null }),
 }))
+
+/*
+ * dirtyVersion 维护：订阅状态变化，凡「已脏状态下图数据再变」或「刚变脏」都 +1。
+ * 用订阅而非逐个 action 埋点，是为了覆盖 editor / agent-client 等直接
+ * setState({dirty:true}) 的路径；选择/测量等不置脏的变化在 dirty=false 时不计数，
+ * loadGraph / markSaved（dirty=false）也不会误增。回调内 setState 只改
+ * dirtyVersion，二次通知时图引用未变、不会递归。
+ */
+useCanvasStore.subscribe((s, prev) => {
+  const graphChanged =
+    s.nodes !== prev.nodes ||
+    s.edges !== prev.edges ||
+    s.groups !== prev.groups ||
+    s.workflow.name !== prev.workflow.name
+  const becameDirty = s.dirty && !prev.dirty
+  if ((graphChanged && s.dirty) || becameDirty) {
+    useCanvasStore.setState({ dirtyVersion: s.dirtyVersion + 1 })
+  }
+})
 
 /* 开发/自动化测试调试句柄（不影响生产逻辑） */
 if (typeof window !== 'undefined') {

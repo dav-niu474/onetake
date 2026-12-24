@@ -13,8 +13,53 @@ import type { Node } from '@xyflow/react'
 
 const POLL_INTERVAL = 1200
 
-function getNodeOutputs(node: Node<CanvasNodeData>): Record<string, NodeOutput> {
+/** 不参与执行与数据传播的标注类节点 */
+export function isAnnotationNode(type: string | undefined): boolean {
+  return type === 'note' || type === 'section'
+}
+
+function getNodeOutputs(
+  node: Node<CanvasNodeData>,
+  visited: Set<string> = new Set(),
+): Record<string, NodeOutput> {
+  // bypass：跳过本节点生成，上游输出直通下游同 kind 端口
+  // （优先同名端口，其次同 kind 的首个输入；无上游输入的输出端口不产生数据，
+  //   不回退本节点旧输出，避免下游误用过期结果；链式 bypass 递归解析，visited 防环）
+  if (node.data.bypass && !visited.has(node.id)) {
+    visited.add(node.id)
+    const spec = NODE_SPECS[node.type ?? '']
+    if (!spec || spec.outputs.length === 0) return {}
+    const { nodes, edges } = useCanvasStore.getState()
+    const inputs: Record<string, NodeOutput> = {}
+    for (const e of edges.filter((x) => x.target === node.id)) {
+      const src = nodes.find((n) => n.id === e.source)
+      if (!src) continue
+      const out = getNodeOutputs(src, visited)[e.sourceHandle ?? '']
+      if (out) inputs[e.targetHandle ?? ''] = out
+    }
+    const outs: Record<string, NodeOutput> = {}
+    for (const outPort of spec.outputs) {
+      const sameId = spec.inputs.find((i) => i.id === outPort.id && i.kind === outPort.kind)
+      const sameKind = spec.inputs.find((i) => i.kind === outPort.kind)
+      const from = sameId ?? sameKind
+      if (from && inputs[from.id]) outs[outPort.id] = inputs[from.id]
+    }
+    return outs
+  }
   const outs: Record<string, NodeOutput> = { ...node.data.outputs }
+  // 素材引用节点的输出由参数实时派生（assetUrl 为准）：
+  // Agent 新建/改参只写 params 时下游也能拿到素材，不依赖 outputs 是否同步写过
+  if (node.type === 'asset') {
+    const kind = String(node.data.params?.assetKind ?? 'image')
+    const url = node.data.params?.assetUrl
+    if (
+      (kind === 'image' || kind === 'video' || kind === 'audio') &&
+      typeof url === 'string' &&
+      url.trim()
+    ) {
+      outs[kind] = { kind, url, meta: { source: 'asset' } }
+    }
+  }
   // 提示词节点的输出由参数实时派生
   if (node.type === 'prompt') {
     const text = String(node.data.params?.text ?? '').trim()
@@ -47,8 +92,8 @@ function resolveInputs(
   return { inputs, missingRequired }
 }
 
-/** 将某节点的输出传播给下游节点（供预览节点实时展示） */
-function propagateOutputs(nodeId: string) {
+/** 将某节点的输出传播给下游节点（供预览节点实时展示；候选选优切换后亦调用） */
+export function propagateOutputs(nodeId: string) {
   const { nodes, edges, updateNodeData } = useCanvasStore.getState()
   const src = nodes.find((n) => n.id === nodeId)
   if (!src) return
@@ -119,6 +164,10 @@ function applyOutputs(nodeId: string, outputs: Record<string, NodeOutput>, durat
   propagateOutputs(nodeId)
 }
 
+/** bypass 无直通输出时的失败提示（上游未连/未生成/无同 kind 输入） */
+const BYPASS_NO_OUTPUT_ERROR =
+  '已绕过但无上游直通输出：请连接同类型的上游输入并先生成，或取消绕过'
+
 /**
  * 打开工作流后同步状态：
  * 已保存输出的节点（或已填写内容的提示词节点）标记为就绪，并把输出传播给下游预览节点
@@ -126,6 +175,20 @@ function applyOutputs(nodeId: string, outputs: Record<string, NodeOutput>, durat
 export function syncOutputsAfterLoad() {
   const { nodes, setNodeRunState } = useCanvasStore.getState()
   nodes.forEach((n) => {
+    if (isAnnotationNode(n.type)) return
+    if (n.data.bypass) {
+      // 无直通输出时明确失败，不能装作已就绪让下游误以为有数据
+      if (Object.keys(getNodeOutputs(n)).length === 0) {
+        setNodeRunState(n.id, 'failed', {
+          stage: '失败',
+          progress: 0,
+          error: BYPASS_NO_OUTPUT_ERROR,
+        })
+      } else {
+        setNodeRunState(n.id, 'skipped', { stage: '已绕过 · 上游直通', progress: 0, error: undefined })
+      }
+      return
+    }
     const hasOutputs = Object.keys(n.data.outputs ?? {}).length > 0
     const promptReady =
       n.type === 'prompt' && String(n.data.params?.text ?? '').trim().length > 0
@@ -257,6 +320,21 @@ export async function runNode(nodeId: string): Promise<boolean> {
   if (!node) return false
   const spec = NODE_SPECS[node.type]
   if (!spec?.executable) return true
+  // bypass：不执行生成，上游输出直通下游（getNodeOutputs 已做端口映射）；
+  // 无直通输出（未连同 kind 上游/上游未生成）明确失败而非假成功
+  if (node.data.bypass) {
+    if (Object.keys(getNodeOutputs(node)).length === 0) {
+      setNodeRunState(nodeId, 'failed', {
+        stage: '失败',
+        progress: 0,
+        error: BYPASS_NO_OUTPUT_ERROR,
+      })
+      return false
+    }
+    setNodeRunState(nodeId, 'skipped', { stage: '已绕过 · 上游直通', progress: 0, error: undefined })
+    propagateOutputs(nodeId)
+    return true
+  }
 
   const start = Date.now()
   try {
@@ -599,9 +677,10 @@ async function runScope(coreIds: string[] | null, scopeName?: string) {
       const n = nodes.find((x) => x.id === id)
       if (!n) return
       // 上游依赖：非可执行节点（prompt/asset 等数据即时派生）无需运行；
+      // bypass 节点直通其上游（闭包已含更上游），本身不补跑；
       // 可执行节点仅在没有输出时才补跑
       const hasOutputs = Object.keys(n.data.outputs ?? {}).length > 0
-      if (NODE_SPECS[n.type]?.executable && !hasOutputs) {
+      if (NODE_SPECS[n.type]?.executable && !n.data.bypass && !hasOutputs) {
         scopedUpstream.add(id)
       }
     })
@@ -636,21 +715,40 @@ async function runScope(coreIds: string[] | null, scopeName?: string) {
     const layer = levels[li]
     const live = layer.filter((id) => !skipSet.has(id))
 
-    // 本层先处理非执行节点（纯数据派生，瞬时完成）
+    // 本层先处理非执行节点（纯数据派生，瞬时完成）与 bypass 节点（直通上游）
+    let layerBypassFailed = false
     for (const id of live) {
       const node = useCanvasStore.getState().nodes.find((n) => n.id === id)
       if (!node) continue
+      if (isAnnotationNode(node.type)) continue // 便签/画框：不参与执行，状态保持原样
       const spec = NODE_SPECS[node.type]
-      if (!spec?.executable) {
+      if (node.data.bypass) {
+        if (Object.keys(getNodeOutputs(node)).length === 0) {
+          // 无直通输出：明确失败并阻断下游，与普通执行失败同等处理
+          layerBypassFailed = true
+          failedAt.add(id)
+          setNodeRunState(id, 'failed', {
+            stage: '失败',
+            progress: 0,
+            error: BYPASS_NO_OUTPUT_ERROR,
+          })
+          downstreamOf(id, edges).forEach((d) => {
+            if (scopeIds.has(d)) skipSet.add(d)
+          })
+        } else {
+          setNodeRunState(id, 'skipped', { stage: '已绕过 · 上游直通', progress: 0, error: undefined })
+          propagateOutputs(id)
+        }
+      } else if (!spec?.executable) {
         setNodeRunState(id, 'success', { stage: '数据就绪', progress: 100 })
         propagateOutputs(id)
       }
     }
 
-    // 可执行节点 → 并发池
+    // 可执行节点 → 并发池（bypass 已在上方直通处理）
     const execIds = live.filter((id) => {
       const node = useCanvasStore.getState().nodes.find((n) => n.id === id)
-      return node && NODE_SPECS[node.type]?.executable
+      return node && NODE_SPECS[node.type]?.executable && !node.data.bypass
     })
     if (execIds.length > 0) {
       const sems: Record<PoolCategory, Semaphore> = {
@@ -702,6 +800,17 @@ async function runScope(coreIds: string[] | null, scopeName?: string) {
         })
         break
       }
+    }
+
+    if (layerBypassFailed && !useCanvasStore.getState().runAbort) {
+      // bypass 无直通输出与执行失败同等：下游标记 skipped 并中断后续层
+      skipSet.forEach((rid) => {
+        const rn = useCanvasStore.getState().nodes.find((n) => n.id === rid)
+        if (rn && NODE_SPECS[rn.type ?? '']?.executable && rn.data.runState !== 'failed') {
+          setNodeRunState(rid, 'skipped', { stage: '上游失败，已跳过' })
+        }
+      })
+      break
     }
 
     // 被跳过的本层节点（上游失败）标记状态
