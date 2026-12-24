@@ -571,6 +571,7 @@ export function Inspector() {
 
   return (
     <aside
+      data-canvas-overlay=""
       className="absolute bottom-12 right-3 top-3 z-20 hidden w-[292px] flex-col overflow-hidden rounded-xl border border-zinc-700/70 bg-zinc-950/97 shadow-2xl backdrop-blur md:flex animate-in fade-in slide-in-from-right-3 duration-200"
       nodrag=""
     >

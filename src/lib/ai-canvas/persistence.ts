@@ -6,7 +6,85 @@
 import { useCanvasStore } from './store'
 import { resumeWorkflowTasks, syncOutputsAfterLoad } from './executor'
 import type { CanvasNodeData } from './types'
-import type { Edge, Node } from '@xyflow/react'
+import type { Edge, Node, Viewport } from '@xyflow/react'
+
+/* ---------------- 视口持久化 ----------------
+ * persistence 不在 React Flow 上下文内，由 editor 注册视口读写句柄；
+ * 工作流 API 把 graph 整体 JSON 存取，viewport 字段随之透传。
+ * 存量工作流无 viewport → 打开时回退 fitView。
+ */
+export interface CanvasViewportHandlers {
+  get: () => Viewport
+  set: (vp: Viewport) => void
+  fit: () => void
+}
+
+let viewportHandlers: CanvasViewportHandlers | null = null
+/** editor 尚未挂载时打开工作流：先记下待恢复视口，注册时补应用 */
+let pendingViewport: Viewport | 'fit' | null = null
+
+function isValidViewport(v: unknown): v is Viewport {
+  if (!v || typeof v !== 'object') return false
+  const vp = v as Record<string, unknown>
+  return (
+    typeof vp.x === 'number' &&
+    Number.isFinite(vp.x) &&
+    typeof vp.y === 'number' &&
+    Number.isFinite(vp.y) &&
+    typeof vp.zoom === 'number' &&
+    Number.isFinite(vp.zoom) &&
+    vp.zoom > 0
+  )
+}
+
+function clampViewport(vp: Viewport): Viewport {
+  return { x: vp.x, y: vp.y, zoom: Math.min(4, Math.max(0.05, vp.zoom)) }
+}
+
+export function registerCanvasViewport(handlers: CanvasViewportHandlers) {
+  viewportHandlers = handlers
+  if (pendingViewport) {
+    const pending = pendingViewport
+    pendingViewport = null
+    requestAnimationFrame(() => {
+      if (pending === 'fit') handlers.fit()
+      else handlers.set(clampViewport(pending))
+    })
+  }
+  return () => {
+    if (viewportHandlers === handlers) viewportHandlers = null
+  }
+}
+
+/** 打开 / 导入工作流后恢复视口：有存量 viewport 用之，否则 fitView */
+function restoreViewportAfterLoad(viewport: unknown) {
+  const target: Viewport | 'fit' = isValidViewport(viewport)
+    ? clampViewport(viewport)
+    : 'fit'
+  if (!viewportHandlers) {
+    pendingViewport = target
+    return
+  }
+  const handlers = viewportHandlers
+  // 等节点载入并完成首帧布局后再应用，避免被 fit/测量覆盖
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      if (target === 'fit') handlers.fit()
+      else handlers.set(target)
+    })
+  })
+}
+
+/**
+ * 剥离边上的瞬态展示字段 dimmed（链路高亮时 editor 注入 displayEdges）：
+ * 它只是当前选中态的视觉降透明，绝不能随存档/导入落盘，否则打开后整图发暗。
+ */
+function stripDimmed<T extends { data?: unknown }>(edge: T): T {
+  const data = edge.data as Record<string, unknown> | undefined
+  if (!data || !('dimmed' in data)) return edge
+  const { dimmed: _dimmed, ...rest } = data
+  return { ...edge, data: Object.keys(rest).length > 0 ? rest : undefined }
+}
 
 function serializeGraph() {
   const { nodes, edges } = useCanvasStore.getState()
@@ -14,6 +92,10 @@ function serializeGraph() {
     id: n.id,
     type: n.type,
     position: n.position,
+    // 节点缩放尺寸（NodeResizer）随存档透传；存量无尺寸则不写、回退 spec 宽
+    ...(typeof n.width === 'number' ? { width: n.width } : {}),
+    ...(typeof n.height === 'number' ? { height: n.height } : {}),
+    ...(n.style && Object.keys(n.style).length > 0 ? { style: n.style } : {}),
     data: {
       ...n.data,
       runState: 'idle',
@@ -23,18 +105,24 @@ function serializeGraph() {
       durationMs: n.data.durationMs,
     },
   }))
-  const cleanEdges = edges.map((e) => ({
-    id: e.id,
-    source: e.source,
-    sourceHandle: e.sourceHandle,
-    target: e.target,
-    targetHandle: e.targetHandle,
-    type: 'canvas',
-  }))
+  const cleanEdges = edges.map((e) => {
+    const data = stripDimmed(e).data as Record<string, unknown> | undefined
+    return {
+      id: e.id,
+      source: e.source,
+      sourceHandle: e.sourceHandle,
+      target: e.target,
+      targetHandle: e.targetHandle,
+      type: 'canvas',
+      ...(data && Object.keys(data).length > 0 ? { data } : {}),
+    }
+  })
+  const viewport = viewportHandlers?.get()
   return {
     nodes: cleanNodes,
     edges: cleanEdges,
     groups: structuredClone(useCanvasStore.getState().groups),
+    ...(isValidViewport(viewport) ? { viewport: clampViewport(viewport) } : {}),
   }
 }
 
@@ -77,16 +165,23 @@ async function captureThumbnail(): Promise<string | null> {
   }
 }
 
-/** 保存工作流（新建或更新） */
-export async function saveWorkflow(): Promise<string | null> {
+/** 保存工作流（新建或更新）；skipThumbnail 用于仅视口变化的轻量保存 */
+export async function saveWorkflow(
+  options?: { skipThumbnail?: boolean },
+): Promise<string | null> {
   const store = useCanvasStore.getState()
   const { workflow } = store
+  // 捕获保存开始时的工作流 id 与脏版本：保存是异步的（缩略图 + 请求），
+  // 期间用户可能切换工作流或继续编辑，markSaved 凭此校验、避免误清新编辑的 dirty
+  const expected = { workflowId: workflow.id, dirtyVersion: store.dirtyVersion }
   store.setSaving(true)
   try {
     const graph = serializeGraph()
     // 有节点时捕获画布缩略图（运行中跳过，避免卡顿）
     const thumbnail =
-      graph.nodes.length > 0 && !store.running ? await captureThumbnail() : null
+      graph.nodes.length > 0 && !store.running && !options?.skipThumbnail
+        ? await captureThumbnail()
+        : null
     let id = workflow.id
     if (id) {
       const res = await fetch(`/api/workflows/${id}`, {
@@ -105,7 +200,7 @@ export async function saveWorkflow(): Promise<string | null> {
       const wf = await res.json()
       id = wf.id
     }
-    useCanvasStore.getState().markSaved(id)
+    if (id) useCanvasStore.getState().markSaved(id, undefined, expected)
     // 将近期游离的执行记录挂靠到本工作流，便于刷新后恢复任务
     // （带 nodeId + nodeType 双重匹配，避免与其他工作流的同名节点误挂靠）
     try {
@@ -139,7 +234,12 @@ export async function openWorkflow(id: string) {
     const res = await fetch(`/api/workflows/${id}`, { cache: 'no-store' })
     if (!res.ok) throw new Error('工作流读取失败')
     const wf = await res.json()
-    let graph: { nodes?: Node<CanvasNodeData>[]; edges?: Edge[] } = { nodes: [], edges: [] }
+    let graph: {
+      nodes?: Node<CanvasNodeData>[]
+      edges?: Edge[]
+      groups?: unknown
+      viewport?: unknown
+    } = { nodes: [], edges: [] }
     try {
       graph = typeof wf.graph === 'string' ? JSON.parse(wf.graph) : wf.graph
     } catch {
@@ -150,7 +250,8 @@ export async function openWorkflow(id: string) {
       selected: false,
       data: { ...n.data, runState: 'idle' as const, progress: 0 },
     }))
-    const edges = (graph.edges ?? []).map((e) => ({ ...e, selected: false }))
+    // 存量存档可能混入 dimmed（旧版泄漏），载入时剥离
+    const edges = (graph.edges ?? []).map((e) => stripDimmed({ ...e, selected: false }))
     store.loadGraph(
       {
         nodes,
@@ -161,6 +262,7 @@ export async function openWorkflow(id: string) {
       },
       { id: wf.id, name: wf.name, updatedAt: wf.updatedAt },
     )
+    restoreViewportAfterLoad(graph.viewport)
     store.setLibraryOpen(false)
     store.showToast('success', `已打开「${wf.name}」`)
     // 同步节点就绪状态（有历史输出的节点直接显示完成态）
@@ -228,7 +330,7 @@ export function importWorkflowJson(file: File) {
         selected: false,
         data: { ...n.data, runState: 'idle' as const, progress: 0 },
       }))
-      const edges = graph.edges.map((e: Edge) => ({ ...e, selected: false }))
+      const edges = graph.edges.map((e: Edge) => stripDimmed({ ...e, selected: false }))
       store.loadGraph(
         {
           nodes,
@@ -239,6 +341,7 @@ export function importWorkflowJson(file: File) {
         },
         { id: null, name },
       )
+      restoreViewportAfterLoad(graph.viewport)
       syncOutputsAfterLoad()
       store.showToast('success', `已导入「${name}」`)
     } catch (e) {
