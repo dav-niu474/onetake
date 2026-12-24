@@ -21,7 +21,7 @@
 
 ## 🌐 在线体验
 
-**👉 上线体验：https://onetake.is-an.ai/**
+**👉 上线体验：https://onetake-eno.pages.dev/**
 
 云端版已部署在 Cloudflare Pages，打开即可体验节点式画布；也支持一分钟本地起跑（见下方[快速开始](#-快速开始)）。
 
