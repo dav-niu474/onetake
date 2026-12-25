@@ -56,6 +56,18 @@ export function findFreePosition(
   const stepX = size.width + GAP
   const stepY = size.height + GAP
   const candidates: Point[] = []
+  // 异类高度：候选贴每个已有节点的右/下/左/上边缘（按其实际高度），
+  // 只按新节点步长跳格会落在高节点下半截上
+  for (const b of blockers) {
+    candidates.push(
+      { x: b.x + b.width + GAP, y: b.y },
+      { x: b.x, y: b.y + b.height + GAP },
+      { x: b.x - size.width - GAP, y: b.y },
+      { x: b.x, y: b.y - size.height - GAP },
+      { x: b.x + b.width + GAP, y: start.y },
+      { x: start.x, y: b.y + b.height + GAP },
+    )
+  }
   for (let ring = 1; ring <= 6; ring++) {
     for (let dx = -ring; dx <= ring; dx++) {
       for (let dy = -ring; dy <= ring; dy++) {
@@ -78,7 +90,8 @@ export function findFreePosition(
   return free[0] ?? { x: start.x + stepX, y: start.y }
 }
 
-/** 横向分层布局：深度决定列（x 按各列最大宽度累计），列内按实际高度累计 y */
+/** 横向分层布局：深度决定列组，列内按实际高度累计；单列过高时换子列（横向多列），
+ * 目标整体宽高比 ~1.9，避免无连线节点全挤一列 fitView 缩到 27% 不可读 */
 export function layoutPositions(
   nodes: { id: string; width: number; height: number }[],
   edges: { source: string; target: string }[],
@@ -97,17 +110,29 @@ export function layoutPositions(
     const d = depth[n.id] ?? 0
     layers.set(d, [...(layers.get(d) ?? []), n])
   })
+  // 按总面积与目标宽高比定单列目标高度；至少容纳最高节点、至少约 2 个节点高
+  const area = nodes.reduce((sum, n) => sum + (n.width + 96) * (n.height + 48), 0)
+  const tallest = Math.max(0, ...nodes.map((n) => n.height))
+  const targetColH = Math.max(1150, tallest + 48, Math.sqrt(area / 1.9))
   const pos: Record<string, Point> = {}
   let x = 0
   const sortedDepths = [...layers.keys()].sort((a, b) => a - b)
   for (const d of sortedDepths) {
     const layer = layers.get(d)!
+    let colX = x
     let y = 60
+    let colW = 0
     for (const n of layer) {
-      pos[n.id] = { x, y }
+      if (y > 60 && y + n.height > 60 + targetColH) {
+        colX += colW + 64
+        y = 60
+        colW = 0
+      }
+      pos[n.id] = { x: colX, y }
       y += n.height + 48
+      colW = Math.max(colW, n.width)
     }
-    x += Math.max(...layer.map((n) => n.width)) + 96
+    x = colX + colW + 120
   }
   return pos
 }

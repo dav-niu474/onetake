@@ -13,6 +13,7 @@
 import {
   CATEGORY_META,
   NODE_SPECS,
+  estimateSpecHeight,
   createNodeData,
   defaultNodeLabel,
   isConnectionValid,
@@ -687,7 +688,7 @@ export interface ApplyResult {
 
 const NODE_W = (type: string) => NODE_SPECS[type]?.width ?? 300
 /** 布局高度按 spec（note 170 / section 420），普通节点无 spec 高度回退 220 */
-const NODE_H = (type: string) => NODE_SPECS[type]?.height ?? 220
+const NODE_H = (type: string) => estimateSpecHeight(NODE_SPECS[type])
 const LAYOUT_GAP_X = 140
 const LAYOUT_STEP_Y = 240
 

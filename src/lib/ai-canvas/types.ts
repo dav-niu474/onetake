@@ -215,6 +215,19 @@ export interface NodeSpec {
   badge?: string
 }
 
+/** 按实际渲染结构估算节点高度（标题+端口+参数+预览+底栏），供落点避让/整理布局按真实高度排布；宁可略高估不可低估致重叠 */
+export function estimateSpecHeight(spec?: NodeSpec): number {
+  if (!spec) return 420
+  if (spec.height) return spec.height
+  const paramH = spec.params.reduce((sum, f) => {
+    const base = f.type === 'textarea' ? 104 : f.type === 'switch' ? 36 : 58
+    return sum + base + (f.hint ? 16 : 0) + 8
+  }, 0)
+  const portH = Math.max(spec.inputs.length, spec.outputs.length, 1) * 24 + 12
+  const previewH = spec.outputs.length > 0 ? 118 : 0
+  return 52 + portH + paramH + previewH + 44
+}
+
 /* ---------------------------------- 节点注册表 ---------------------------------- */
 
 export const IMAGE_SIZES = [

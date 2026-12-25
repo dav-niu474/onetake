@@ -56,6 +56,7 @@ import {
   createNodeData,
   isConnectionValid,
   NODE_SPECS,
+  estimateSpecHeight,
   NODE_TYPE_LIST,
   GROUP_COLORS,
   getGroupColor,
@@ -219,7 +220,8 @@ function estimateNodeSize(n: { type?: string; measured?: { width?: number; heigh
   const spec = NODE_SPECS[n.type ?? '']
   return {
     width: n.measured?.width ?? n.data.width ?? spec?.width ?? 300,
-    height: n.measured?.height ?? n.data.height ?? spec?.height ?? 380,
+    // 实测与结构估算取大：新节点未测/参数区展开时低估高度正是异类节点重叠根源；折叠态只留标题行
+    height: n.data.collapsed ? 52 : Math.max(n.measured?.height ?? 0, n.data.height ?? 0, estimateSpecHeight(spec)),
   }
 }
 
@@ -237,7 +239,7 @@ function autoLayout(fitView?: (opts?: object) => Promise<boolean>) {
     dirty: true,
   })
   if (fitView) {
-    requestAnimationFrame(() => void fitView({ duration: 400, padding: 0.12 }))
+    requestAnimationFrame(() => void fitView({ duration: 400, padding: 0.08, maxZoom: 1 }))
   }
 }
 
@@ -482,7 +484,7 @@ function CanvasInner() {
       const spec = NODE_SPECS[type]
       const size = {
         width: spec?.width ?? 300,
-        height: spec?.height ?? 380,
+        height: estimateSpecHeight(spec),
       }
       const rect = wrapper.current?.getBoundingClientRect()
       const vp = getViewport()
