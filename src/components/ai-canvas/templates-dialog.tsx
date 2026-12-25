@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * 模板库对话框：一键载入预置工作流（支持按分类过滤）
+ * 模板库对话框：一键载入预置工作流（分类筛选 + 迷你工作流封面）
  */
 import { useMemo, useState } from 'react'
 import {
@@ -11,18 +11,85 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Badge } from '@/components/ui/badge'
-import { LayoutTemplate, ArrowRight, ChevronRight } from 'lucide-react'
+import { LayoutTemplate, ArrowRight, Workflow } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useCanvasStore } from '@/lib/ai-canvas/store'
 import { TEMPLATES } from '@/lib/ai-canvas/templates'
+import { NODE_SPECS } from '@/lib/ai-canvas/types'
 
-/** 每张卡片最多展示的节点链 chips，超出的折叠为 +N */
-const MAX_CHIPS = 6
+/** 节点 accent → 封面配色（与画布节点色系一致） */
+const ACCENT_HEX: Record<string, string> = {
+  emerald: '#34d399', violet: '#a78bfa', teal: '#2dd4bf', fuchsia: '#e879f9',
+  amber: '#fbbf24', orange: '#fb923c', rose: '#fb7185', cyan: '#22d3ee',
+  lime: '#a3e635', sky: '#38bdf8', zinc: '#a1a1aa',
+}
 
+interface PreviewNode { id: string; x: number; y: number; color: string; label: string }
+interface PreviewEdge { x1: number; y1: number; x2: number; y2: number }
 interface TemplatePreview {
   total: number
   labels: string[]
+  nodes: PreviewNode[]
+  edges: PreviewEdge[]
+}
+
+/** 把模板真实节点位置/连线归一化到 320×120 封面坐标 */
+function buildPreview(tpl: (typeof TEMPLATES)[number]): TemplatePreview {
+  const { nodes, edges } = tpl.build()
+  const W = 320, H = 120, PAD = 26, NW = 52, NH = 20
+  const xs = nodes.map((n) => n.position.x)
+  const ys = nodes.map((n) => n.position.y)
+  const minX = Math.min(...xs), maxX = Math.max(...xs)
+  const minY = Math.min(...ys), maxY = Math.max(...ys)
+  const sx = maxX > minX ? (W - PAD * 2 - NW) / (maxX - minX) : 0
+  const sy = maxY > minY ? (H - PAD * 2 - NH) / (maxY - minY) : 0
+  const placed = new Map<string, PreviewNode>()
+  nodes.forEach((n) => {
+    placed.set(n.id, {
+      id: n.id,
+      x: PAD + (n.position.x - minX) * sx,
+      y: maxY > minY ? PAD + (n.position.y - minY) * sy : H / 2 - NH / 2,
+      color: ACCENT_HEX[NODE_SPECS[n.type ?? '']?.accent ?? 'zinc'] ?? '#a1a1aa',
+      label: String(n.data.label ?? ''),
+    })
+  })
+  return {
+    total: nodes.length,
+    labels: nodes.slice(0, 5).map((n) => String(n.data.label ?? '')),
+    nodes: [...placed.values()],
+    edges: edges.flatMap((e) => {
+      const a = placed.get(e.source), b = placed.get(e.target)
+      return a && b ? [{ x1: a.x + NW, y1: a.y + NH / 2, x2: b.x, y2: b.y + NH / 2 }] : []
+    }),
+  }
+}
+
+function MiniCover({ preview, gradient }: { preview: TemplatePreview; gradient: string }) {
+  return (
+    <div className={cn('relative h-[120px] overflow-hidden bg-gradient-to-br', gradient)}>
+      <div
+        className="absolute inset-0 opacity-60"
+        style={{ backgroundImage: 'radial-gradient(circle, rgba(255,255,255,0.14) 1px, transparent 1px)', backgroundSize: '14px 14px' }}
+      />
+      <svg viewBox="0 0 320 120" className="absolute inset-0 h-full w-full" preserveAspectRatio="xMidYMid meet">
+        {preview.edges.map((e, i) => {
+          const dx = Math.max(24, Math.abs(e.x2 - e.x1) / 2)
+          return (
+            <path key={i} d={`M ${e.x1} ${e.y1} C ${e.x1 + dx} ${e.y1}, ${e.x2 - dx} ${e.y2}, ${e.x2} ${e.y2}`}
+              fill="none" stroke="rgba(251,191,36,0.45)" strokeWidth="1.4" />
+          )
+        })}
+        {preview.nodes.map((n) => (
+          <g key={n.id}>
+            <rect x={n.x} y={n.y} width="52" height="20" rx="6" fill="rgba(9,9,11,0.82)" stroke={n.color} strokeOpacity="0.65" />
+            <circle cx={n.x + 9} cy={n.y + 10} r="3" fill={n.color} />
+            <rect x={n.x + 16} y={n.y + 7.5} width="28" height="5" rx="2.5" fill="rgba(228,228,231,0.35)" />
+          </g>
+        ))}
+      </svg>
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-zinc-950/70 to-transparent" />
+    </div>
+  )
 }
 
 export function TemplatesDialog() {
@@ -30,25 +97,14 @@ export function TemplatesDialog() {
   const setOpen = useCanvasStore((s) => s.setTemplatesOpen)
   const loadGraph = useCanvasStore((s) => s.loadGraph)
   const showToast = useCanvasStore((s) => s.showToast)
-
-  /* 当前选中的分类（「全部」= 不过滤） */
   const [cat, setCat] = useState('全部')
 
-  /* 预览数据仅在打开时计算一次，避免每次渲染重复 build()（按模板 id 索引，过滤后仍可对齐） */
   const previews = useMemo(() => {
     const map = new Map<string, TemplatePreview>()
-    TEMPLATES.forEach((t) => {
-      const nodes = t.build().nodes
-      map.set(t.id, {
-        total: nodes.length,
-        labels: nodes.slice(0, MAX_CHIPS).map((n) => String(n.data.label ?? '')),
-      })
-    })
+    TEMPLATES.forEach((t) => map.set(t.id, buildPreview(t)))
     return map
-    // 模板为模块常量，仅需在挂载后计算
   }, [])
 
-  /* 分类 chips：全部 + 各分类（按模板声明顺序去重），带计数 */
   const categories = useMemo(() => {
     const counts = new Map<string, number>()
     TEMPLATES.forEach((t) => counts.set(t.category, (counts.get(t.category) ?? 0) + 1))
@@ -66,27 +122,27 @@ export function TemplatesDialog() {
   const apply = (id: string) => {
     const tpl = TEMPLATES.find((t) => t.id === id)
     if (!tpl) return
-    const graph = tpl.build()
-    loadGraph(graph, { id: null, name: tpl.name })
+    loadGraph(tpl.build(), { id: null, name: tpl.name })
     setOpen(false)
     showToast('success', `已载入模板「${tpl.name}」`)
   }
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="border-zinc-800 bg-zinc-950 sm:max-w-2xl">
-        <DialogHeader>
+      <DialogContent className="border-zinc-800 bg-zinc-950 p-0 sm:max-w-4xl">
+        <DialogHeader className="px-6 pt-5">
           <DialogTitle className="flex items-center gap-2 text-zinc-100">
-            <LayoutTemplate className="h-4 w-4 text-amber-400" />
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/15">
+              <LayoutTemplate className="h-4 w-4 text-amber-400" />
+            </span>
             工作流模板
           </DialogTitle>
           <DialogDescription className="text-zinc-500">
-            从模板快速开始，按场景分类浏览，载入后可自由修改
+            从模板快速开始，载入后可自由修改节点与连线
           </DialogDescription>
         </DialogHeader>
 
-        {/* 分类过滤 chips */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 px-6">
           {categories.map((c) => {
             const active = cat === c.key
             return (
@@ -94,19 +150,14 @@ export function TemplatesDialog() {
                 key={c.key}
                 onClick={() => setCat(c.key)}
                 className={cn(
-                  'flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] transition',
+                  'flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] transition',
                   active
-                    ? 'border-amber-400/60 bg-amber-500/15 text-amber-200'
-                    : 'border-zinc-800 bg-zinc-900/60 text-zinc-500 hover:border-zinc-700 hover:text-zinc-300',
+                    ? 'border-amber-400/60 bg-amber-500/15 font-medium text-amber-200'
+                    : 'border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200',
                 )}
               >
                 {c.key}
-                <span
-                  className={cn(
-                    'font-mono text-[9px]',
-                    active ? 'text-amber-300/80' : 'text-zinc-600',
-                  )}
-                >
+                <span className={cn('font-mono text-[9px]', active ? 'text-amber-300/80' : 'text-zinc-600')}>
                   {c.count}
                 </span>
               </button>
@@ -114,50 +165,54 @@ export function TemplatesDialog() {
           })}
         </div>
 
-        <div className="grid max-h-[56vh] grid-cols-1 gap-3 overflow-y-auto pr-1 scrollbar-thin sm:grid-cols-2">
+        <div className="grid max-h-[62vh] grid-cols-1 gap-3.5 overflow-y-auto px-6 pb-6 pt-1 scrollbar-thin sm:grid-cols-2 lg:grid-cols-3">
           {visible.map((tpl) => {
             const preview = previews.get(tpl.id)
             if (!preview) return null
-            const hidden = preview.total - preview.labels.length
             return (
               <button
                 key={tpl.id}
                 onClick={() => apply(tpl.id)}
-                className={`group relative overflow-hidden rounded-xl border border-zinc-800 bg-gradient-to-br ${tpl.gradient} p-4 text-left transition hover:border-zinc-500 hover:shadow-[0_8px_32px_-12px_rgba(245,158,11,0.3)]`}
+                className="group relative overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/50 text-left transition duration-200 hover:-translate-y-0.5 hover:border-amber-500/50 hover:shadow-[0_16px_40px_-16px_rgba(245,158,11,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
               >
-                <div className="flex items-start justify-between">
-                  <Badge className="border-0 bg-zinc-800/80 text-[9px] text-zinc-300 hover:bg-zinc-800">
-                    {tpl.tag}
-                  </Badge>
-                  <span className="flex items-center gap-2">
-                    <span className="font-mono text-[9px] text-zinc-600">
-                      {tpl.category} · {preview.total} 节点
+                <MiniCover preview={preview} gradient={tpl.gradient} />
+                <span className="absolute left-3 top-3 rounded-full border border-white/10 bg-zinc-950/70 px-2 py-0.5 text-[9px] font-medium text-amber-200 backdrop-blur">
+                  {tpl.tag}
+                </span>
+                <span className="absolute right-3 top-3 flex items-center gap-1 rounded-full border border-white/10 bg-zinc-950/70 px-2 py-0.5 font-mono text-[9px] text-zinc-300 backdrop-blur">
+                  <Workflow className="h-3 w-3 text-zinc-500" />
+                  {preview.total} 节点
+                </span>
+
+                <div className="p-4">
+                  <div className="flex items-center gap-2">
+                    <h3 className="truncate text-[13px] font-semibold text-zinc-100">{tpl.name}</h3>
+                    <span className="shrink-0 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-px text-[9px] text-zinc-500">
+                      {tpl.category}
                     </span>
-                    <ArrowRight className="h-4 w-4 text-zinc-600 transition group-hover:translate-x-0.5 group-hover:text-amber-300" />
-                  </span>
-                </div>
-                <h3 className="mt-2.5 text-[14px] font-semibold text-zinc-100">{tpl.name}</h3>
-                <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">{tpl.description}</p>
-                <div className="relative mt-3">
-                  <div className="flex flex-nowrap items-center gap-1 overflow-x-auto pb-1 scrollbar-thin">
+                  </div>
+                  <p className="mt-1.5 line-clamp-2 min-h-8 text-[11px] leading-relaxed text-zinc-400">
+                    {tpl.description}
+                  </p>
+                  <div className="mt-3 flex items-center gap-1 overflow-hidden">
                     {preview.labels.map((label, i) => (
-                      <span key={i} className="flex items-center gap-1">
-                        {i > 0 && <ArrowRight className="h-2.5 w-2.5 shrink-0 text-zinc-700" />}
-                        <span className="whitespace-nowrap rounded border border-zinc-700/70 bg-zinc-900/80 px-1.5 py-0.5 text-[9px] text-zinc-400">
+                      <span key={i} className="flex shrink-0 items-center gap-1">
+                        {i > 0 && <ArrowRight className="h-2.5 w-2.5 text-zinc-700" />}
+                        <span className="rounded-md border border-zinc-800 bg-zinc-950/70 px-1.5 py-0.5 text-[9px] text-zinc-400">
                           {label}
                         </span>
                       </span>
                     ))}
-                    {hidden > 0 && (
-                      <span className="ml-0.5 whitespace-nowrap rounded border border-dashed border-zinc-700/70 px-1.5 py-0.5 text-[9px] text-zinc-500">
-                        +{hidden} 节点
-                      </span>
+                    {preview.total > preview.labels.length && (
+                      <span className="shrink-0 text-[9px] text-zinc-600">+{preview.total - preview.labels.length}</span>
                     )}
                   </div>
-                  {preview.total > MAX_CHIPS && (
-                    <ChevronRight className="pointer-events-none absolute right-0 top-1/2 h-3 w-3 -translate-y-1/2 text-amber-300/70" />
-                  )}
                 </div>
+
+                <span className="pointer-events-none absolute bottom-3 right-3 flex translate-y-1 items-center gap-1 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 px-2.5 py-1 text-[10px] font-semibold text-zinc-950 opacity-0 shadow-lg transition duration-200 group-hover:translate-y-0 group-hover:opacity-100">
+                  使用模板
+                  <ArrowRight className="h-3 w-3" />
+                </span>
               </button>
             )
           })}
