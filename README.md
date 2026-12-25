@@ -250,3 +250,7 @@ src/
 <div align="center">
   <sub>Built with ⚡ by Z.ai Code · Next.js 16 + React Flow + ffmpeg</sub>
 </div>
+
+## ⭐ Star History
+
+[![Star History Chart](https://api.star-history.com/svg?repos=dav-niu474/onetake&type=Date)](https://star-history.com/#dav-niu474/onetake&Date)
