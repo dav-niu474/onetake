@@ -40,7 +40,7 @@ export function Palette() {
   )
 
   return (
-    <aside className="absolute inset-y-0 left-0 z-30 flex h-full w-60 shrink-0 flex-col border-r border-zinc-800/80 bg-zinc-950/98 shadow-2xl backdrop-blur md:relative md:z-10 md:bg-zinc-950/95 md:shadow-none">
+    <aside className="absolute inset-y-0 left-0 z-30 flex h-full max-h-full min-h-0 w-60 shrink-0 flex-col border-r border-zinc-800/80 bg-zinc-950/98 shadow-2xl backdrop-blur md:relative md:z-10 md:bg-zinc-950/95 md:shadow-none">
       <div className="flex items-center justify-between px-4 pb-2 pt-3.5">
         <div>
           <h2 className="text-[13px] font-semibold text-zinc-100">节点库</h2>
@@ -55,7 +55,7 @@ export function Palette() {
         </button>
       </div>
 
-      <div className="flex-1 space-y-4 overflow-y-auto px-3 pb-4 scrollbar-thin">
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 pb-4 scrollbar-thin">
         {categories.map((cat) => {
           const key = cat as NodeCategory
           const items = visibleSpecs(NODE_TYPE_LIST).filter((n) => n.category === key)
@@ -123,7 +123,7 @@ export function Palette() {
         })}
       </div>
 
-      <div className="shrink-0 border-t border-zinc-800/80 px-4 py-2.5">
+      <div className="shrink-0 border-t border-zinc-800/80 px-4 pb-[max(0.625rem,env(safe-area-inset-bottom))] pt-2.5">
         <p className="text-[10px] leading-5 text-zinc-500">
           <kbd className="rounded bg-zinc-800 px-1">Ctrl+Enter</kbd> 运行 ·{' '}
           <kbd className="rounded bg-zinc-800 px-1">Ctrl+S</kbd> 保存

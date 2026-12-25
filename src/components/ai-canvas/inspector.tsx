@@ -727,7 +727,7 @@ export function Inspector() {
           </DrawerHeader>
           {nodeId && (
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              <InspectorBody nodeId={nodeId} />
+              <InspectorBody key={nodeId} nodeId={nodeId} />
             </div>
           )}
         </DrawerContent>
@@ -744,7 +744,7 @@ export function Inspector() {
       className="absolute bottom-12 right-3 top-3 z-20 hidden w-[292px] flex-col overflow-hidden rounded-xl border border-zinc-700/70 bg-zinc-950/97 shadow-2xl backdrop-blur md:flex animate-in fade-in slide-in-from-right-3 duration-200"
       nodrag=""
     >
-      <InspectorBody nodeId={nodeId} />
+      <InspectorBody key={nodeId} nodeId={nodeId} />
     </aside>
   )
 }

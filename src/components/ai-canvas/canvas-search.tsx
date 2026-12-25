@@ -32,9 +32,19 @@ export function CanvasSearch({
     const scored = nodes.map((n) => {
       const spec = NODE_SPECS[n.type ?? '']
       const label = String(n.data.label ?? spec?.name ?? n.type ?? '')
-      const paramText = Object.values(n.data.params ?? {})
-        .filter((v): v is string => typeof v === 'string')
-        .join(' ')
+      /* 内部字段中文映射：枚举值显示选项中文名，内部键（地址/来源等）不进摘要 */
+      const INTERNAL_KEYS = new Set(['assetUrl', 'source', 'pro', 'assetName'])
+      const paramParts = (spec?.params ?? []).flatMap((f) => {
+        if (INTERNAL_KEYS.has(f.key)) return []
+        const v = (n.data.params ?? {})[f.key]
+        if (typeof v !== 'string' || !v.trim()) return []
+        const opt = f.options?.find((o) => o.value === v)
+        const display = opt ? opt.label : v
+        // 纯英文枚举无中文映射时不展示，避免 fromText/manual 之类内部值露脸
+        if (!opt && /^[a-zA-Z][a-zA-Z0-9_-]*$/.test(v) && f.type === 'select') return []
+        return [`${f.label}：${display}`]
+      })
+      const paramText = paramParts.join(' · ')
       const outputText = Object.values(n.data.outputs ?? {})
         .map((o) => o.text ?? '')
         .join(' ')

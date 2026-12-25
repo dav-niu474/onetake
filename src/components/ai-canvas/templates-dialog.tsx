@@ -3,7 +3,7 @@
 /**
  * 模板库对话框：一键载入预置工作流（分类筛选 + 迷你工作流封面）
  */
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Dialog,
   DialogContent,
@@ -11,7 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { LayoutTemplate, ArrowRight, Workflow } from 'lucide-react'
+import { LayoutTemplate, ArrowRight, Workflow, ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useCanvasStore } from '@/lib/ai-canvas/store'
 import { TEMPLATES } from '@/lib/ai-canvas/templates'
@@ -111,6 +111,17 @@ export function TemplatesDialog() {
   const loadGraph = useCanvasStore((s) => s.loadGraph)
   const showToast = useCanvasStore((s) => s.showToast)
   const [cat, setCat] = useState('全部')
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [canScrollDown, setCanScrollDown] = useState(false)
+  const updateScrollHint = () => {
+    const el = scrollRef.current
+    if (!el) return
+    setCanScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 24)
+  }
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 })
+    requestAnimationFrame(updateScrollHint)
+  }, [cat, open])
 
   const previews = useMemo(() => {
     const map = new Map<string, TemplatePreview>()
@@ -178,7 +189,12 @@ export function TemplatesDialog() {
           })}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-1 scrollbar-thin">
+        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollRef}
+          onScroll={updateScrollHint}
+          className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-1 scrollbar-thin"
+        >
         <div className="grid grid-cols-1 content-start gap-3.5 [grid-auto-rows:max-content] sm:grid-cols-2 lg:grid-cols-3">
           {visible.map((tpl) => {
             const preview = previews.get(tpl.id)
@@ -240,6 +256,15 @@ export function TemplatesDialog() {
             )
           })}
         </div>
+        </div>
+        {canScrollDown && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center bg-gradient-to-t from-zinc-950 via-zinc-950/80 to-transparent pb-2 pt-8">
+            <span className="flex items-center gap-1 rounded-full border border-zinc-700/70 bg-zinc-900/90 px-2.5 py-1 text-[10px] text-zinc-300 shadow-lg">
+              <ChevronDown className="h-3 w-3 animate-bounce" />
+              向下滚动查看更多模板（共 {visible.length} 个）
+            </span>
+          </div>
+        )}
         </div>
       </DialogContent>
     </Dialog>

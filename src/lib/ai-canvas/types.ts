@@ -588,7 +588,7 @@ export const NODE_SPECS: Record<string, NodeSpec> = {
       { id: 'video', label: '视频', kind: 'video', required: true },
       { id: 'audio', label: '配音', kind: 'audio', description: '可选' },
       { id: 'music', label: '配乐', kind: 'audio', description: '可选，背景音乐 / 音效' },
-      { id: 'subtitle', label: '字幕', kind: 'subtitle', description: '可选，烧录进画面' },
+      { id: 'subtitle', label: '字幕', kind: 'subtitle', description: '可选，默认封装为可开关轨道（烧录需开启下方开关）' },
     ],
     outputs: [{ id: 'video', label: '视频', kind: 'video' }],
     params: [
