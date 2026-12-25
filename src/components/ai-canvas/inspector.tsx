@@ -23,7 +23,6 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import {
-  DATA_KIND_META,
   NODE_SPECS,
   RUN_STATE_META,
   type CanvasNodeData,
@@ -43,39 +42,23 @@ import {
   DrawerHeader,
   DrawerTitle,
 } from '@/components/ui/drawer'
+import { Sparkles, FolderOpen, ListVideo, Captions, PackageOpen, Anchor as AnchorIcon } from 'lucide-react'
 import {
-  Type,
-  ImagePlus,
-  Sparkles,
-  Palette as PaletteIcon,
-  Wand2,
-  Clapperboard,
-  Film,
-  Image as ImageIcon,
-  MonitorPlay,
-  AudioLines,
-  Volume2,
-  Merge,
-  PackageOpen,
-  Layers,
-} from 'lucide-react'
-
-const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
-  Type,
-  ImagePlus,
-  Sparkles,
-  Palette: PaletteIcon,
-  Wand2,
-  Clapperboard,
-  Film,
-  Image: ImageIcon,
-  MonitorPlay,
-  AudioLines,
-  Volume2,
-  Merge,
-  PackageOpen,
-  Layers,
-}
+  KIND_EXT,
+  SpecBadge,
+  categoryLabel,
+  downloadText,
+  downloadUrl,
+  extOf,
+  fanOutStoryboard,
+  kindMeta,
+  SpecIcon,
+  outputItems,
+  parseStoryboardShots,
+  portHidden,
+  portMultiple,
+  visibleInputPorts,
+} from './nodes/node-ui'
 
 /* ---------------- 素材引用节点：类型切换时的地址后缀校验 ---------------- */
 
@@ -126,7 +109,7 @@ function Section({
 }
 
 function OutputPreview({ output }: { output: NodeOutput }) {
-  const meta = DATA_KIND_META[output.kind]
+  const meta = kindMeta(output.kind)
   if (output.kind === 'image' && output.url) {
     return (
       <a href={output.url} target="_blank" rel="noreferrer" className="block">
@@ -156,11 +139,55 @@ function OutputPreview({ output }: { output: NodeOutput }) {
       </div>
     )
   }
+  if (output.kind === 'subtitle' && output.text) {
+    return (
+      <div className="space-y-1.5">
+        <pre className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded-lg border border-cyan-500/20 bg-zinc-900/70 p-2 font-mono text-[9px] leading-relaxed text-cyan-100/80 scrollbar-thin">
+          {output.text}
+        </pre>
+        <button
+          onClick={() => downloadText(output.text!, 'subtitle.srt')}
+          className="flex items-center gap-1 text-[10px] font-medium text-cyan-300 transition hover:text-cyan-200"
+        >
+          <Download className="h-3 w-3" />
+          下载 SRT
+        </button>
+      </div>
+    )
+  }
+  if (output.kind === 'mask' && output.url) {
+    return (
+      <div className="space-y-1">
+        <img src={output.url} alt="蒙版" className="w-full rounded-lg border border-pink-500/30 object-cover" />
+        <p className="text-[9px] text-pink-300/80">蒙版图（白色区域为重绘范围，依供应商约定）</p>
+      </div>
+    )
+  }
   if (output.kind === 'text' && output.text) {
     return (
       <p className="max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg border border-zinc-800 bg-zinc-900/70 p-2 text-[10px] leading-relaxed text-emerald-300/90 scrollbar-thin">
         {output.text}
       </p>
+    )
+  }
+  const items = outputItems(output)
+  if (items.length > 0) {
+    return (
+      <div className="space-y-1.5">
+        <p className="text-[9px] text-zinc-500">{meta.label}集合 · {items.length} 项（首项为代表）</p>
+        <div className="grid grid-cols-4 gap-1">
+          {items.filter((i) => i.url).slice(0, 16).map((item, i) => (
+            <a key={i} href={item.url} target="_blank" rel="noreferrer" className="relative block">
+              {item.kind === 'video' ? (
+                <video src={item.url} muted playsInline preload="metadata" className="aspect-square w-full rounded-md border border-zinc-700/60 object-cover" />
+              ) : (
+                <img src={item.url} alt={`参考 ${i + 1}`} className="aspect-square w-full rounded-md border border-zinc-700/60 object-cover" />
+              )}
+              {i === 0 && <span className="absolute left-0.5 top-0.5 rounded bg-black/70 px-1 text-[8px] text-amber-200">代表</span>}
+            </a>
+          ))}
+        </div>
+      </div>
     )
   }
   return (
@@ -196,7 +223,6 @@ function InspectorBody({ nodeId }: { nodeId: string }) {
   if (!spec) return null
 
   const accent = getAccent(spec.accent)
-  const Icon = ICONS[spec.icon] ?? CircleDashed
   const data = node.data as CanvasNodeData
   const params = data.params ?? {}
   const outputs = data.outputs ?? {}
@@ -209,7 +235,16 @@ function InspectorBody({ nodeId }: { nodeId: string }) {
 
   /** 参数变更：素材引用节点切换类型时校验地址后缀，不匹配则清空并提示 */
   const handleParamChange = (key: string, value: unknown) => {
-    if (node.type === 'asset' && key === 'assetKind') {
+    if ((node.type === 'asset' || node.type === 'material') && key === 'assetKind') {
+      // M6：出边冲突时拒绝切换（store.updateNodeParam 同样守卫，此处防下方直写绕过）
+      const conflict = outEdges.filter((e) => (e.sourceHandle ?? '') !== String(value))
+      if (conflict.length > 0 && String(params.assetKind ?? 'image') !== String(value)) {
+        showToast(
+          'error',
+          `素材已有 ${conflict.length} 条连线从旧类型端口连出，切换类型会使连线失效：请先断开这些连线再切换`,
+        )
+        return
+      }
       const url = String(params.assetUrl ?? '')
       if (url) {
         const actual = kindOfUrl(url)
@@ -223,7 +258,7 @@ function InspectorBody({ nodeId }: { nodeId: string }) {
           })
           showToast(
             'error',
-            `当前素材是${DATA_KIND_META[actual as keyof typeof DATA_KIND_META]?.label ?? actual}，与新的「${DATA_KIND_META[value as keyof typeof DATA_KIND_META]?.label ?? String(value)}」类型不匹配，已清空地址，请重新从素材库插入`,
+            `当前素材是${kindMeta(actual).label}，与新的「${kindMeta(String(value)).label}」类型不匹配，已清空地址，请重新选择素材`,
           )
           return
         }
@@ -237,7 +272,7 @@ function InspectorBody({ nodeId }: { nodeId: string }) {
       {/* 头部 */}
       <div className={cn('flex items-center gap-2 border-b border-zinc-800 bg-gradient-to-r px-3.5 py-3', accent.gradient)}>
         <span className={cn('flex h-7 w-7 shrink-0 items-center justify-center rounded-lg', accent.chipBg, accent.text)}>
-          <Icon className="h-4 w-4" />
+          <SpecIcon spec={spec} className="h-4 w-4" />
         </span>
         <div className="min-w-0 flex-1">
           <input
@@ -247,7 +282,10 @@ function InspectorBody({ nodeId }: { nodeId: string }) {
             spellCheck={false}
             title="点击重命名"
           />
-          <p className="px-1 text-[9px] text-zinc-500">{spec.name} · {spec.category === 'input' ? '输入' : spec.category === 'generate' ? 'AI 生成' : spec.category === 'process' ? '处理' : '输出'}</p>
+          <p className="flex items-center gap-1.5 px-1 text-[9px] text-zinc-500">
+            {spec.name} · {categoryLabel(spec)}
+            <SpecBadge spec={spec} />
+          </p>
         </div>
         <button
           onClick={close}
@@ -370,7 +408,7 @@ function InspectorBody({ nodeId }: { nodeId: string }) {
         )}
 
         {/* 素材引用：当前素材预览 */}
-        {node.type === 'asset' && String(params.assetUrl ?? '') && (
+        {(node.type === 'asset' || node.type === 'material') && String(params.assetUrl ?? '') && (
           <Section title="当前素材" icon={<PackageOpen className="h-3 w-3" />}>
             {(() => {
               const kind = String(params.assetKind ?? 'image')
@@ -397,20 +435,138 @@ function InspectorBody({ nodeId }: { nodeId: string }) {
           </Section>
         )}
 
+        {/* 素材节点：来源与素材库选择 */}
+        {node.type === 'material' && (
+          <Section title="素材来源" icon={<FolderOpen className="h-3 w-3" />}>
+            <p className="text-[10px] leading-relaxed text-zinc-500">
+              当前来源：
+              {String(params.source ?? 'upload') === 'library'
+                ? '素材库'
+                : String(params.source ?? 'upload') === 'url'
+                  ? 'URL 引用'
+                  : '本地上传'}
+              {params.assetName ? ` · ${String(params.assetName)}` : ' · 尚未选择素材'}
+            </p>
+            <button
+              onClick={() => {
+                window.dispatchEvent(new CustomEvent('ai-canvas:pick-asset-for', { detail: node.id }))
+                useCanvasStore.getState().setAssetsOpen(true)
+              }}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 py-1.5 text-[11px] font-medium text-sky-200 transition hover:bg-sky-500/20"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              从素材库选择
+            </button>
+            <p className="text-[9px] leading-relaxed text-zinc-600">
+              上传与 URL 引用在节点卡片上操作；输出端口按素材类型（图像/视频/音频）激活。
+            </p>
+          </Section>
+        )}
+
+        {/* 脚本分镜：镜头数 + 扇出 */}
+        {node.type === 'storyboard' && (() => {
+          const shots = parseStoryboardShots(outputs.text?.text)
+          const count = Number(outputs.text?.meta?.shots ?? shots.length) || shots.length
+          return (
+            <Section title="镜头扇出" icon={<ListVideo className="h-3 w-3" />}>
+              <p className="text-[10px] leading-relaxed text-zinc-500">
+                {shots.length > 0
+                  ? `已生成 ${count} 个镜头，扇出为每镜的文本 → 文生图 → 图生视频链（保留动作/对白/时长）。${shots.length > 24 ? `单次上限 24 镜，超出 ${shots.length - 24} 镜不会扇出。` : ''}重复扇出会先提示确认。`
+                  : '运行本节点生成镜头 JSON 后，可扇出为每镜的节点链。'}
+              </p>
+              <button
+                disabled={shots.length === 0 || runState === 'running'}
+                onClick={() => fanOutStoryboard(node.id)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 py-1.5 text-[11px] font-medium text-amber-200 transition hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ListVideo className="h-3.5 w-3.5" />
+                扇出镜头链{shots.length > 0 ? `（${Math.min(shots.length, 24)}/${shots.length} 镜）` : ''}
+              </button>
+            </Section>
+          )
+        })()}
+
+        {/* 锚点：多参考集合 */}
+        {node.type === 'anchor' && (() => {
+          const refs = outputItems(outputs.image).length > 0
+            ? outputItems(outputs.image)
+            : outputItems((data.inputs ?? {}).refs)
+          return (
+            <Section title="锚点参考" icon={<AnchorIcon className="h-3 w-3" />}>
+              {refs.length > 0 ? (
+                <OutputPreview output={{ kind: 'image', items: refs } as NodeOutput} />
+              ) : (
+                <p className="text-[10px] leading-relaxed text-zinc-500">
+                  连接多张参考图到 refs 端口（可多线汇入）锁定角色/场景，下游引用整个集合。
+                </p>
+              )}
+            </Section>
+          )
+        })()}
+
+        {/* 导出：下载直通内容 */}
+        {node.type === 'export' && (() => {
+          const kinds = ['video', 'image', 'audio', 'subtitle'] as const
+          const present = kinds
+            .map((k) => ({ kind: k, output: outputs[k] ?? (data.inputs ?? {})[k] }))
+            .filter((x) => x.output && (x.output.url || x.output.text))
+          return (
+            <Section title="导出下载" icon={<Download className="h-3 w-3" />}>
+              {present.length === 0 ? (
+                <p className="text-[10px] leading-relaxed text-zinc-500">
+                  连接图像 / 视频 / 音频 / 字幕后在此下载。直通导出不转码：格式/分辨率/码率仅记录，下载为上游原文件。
+                </p>
+              ) : (
+                present.map(({ kind, output }) => (
+                  <button
+                    key={kind}
+                    onClick={() => {
+                      if (kind === 'subtitle' && output!.text) {
+                        downloadText(output!.text, `${String(data.label ?? 'subtitle')}.srt`)
+                      } else if (output!.url) {
+                        downloadUrl(output!.url, `${String(data.label ?? 'export')}.${extOf(output!.url, KIND_EXT[kind] ?? 'bin')}`)
+                      }
+                    }}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 py-1.5 text-[11px] font-semibold text-zinc-950 transition hover:from-amber-400 hover:to-orange-400"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    下载{kindMeta(kind).label}
+                  </button>
+                ))
+              )}
+              <p className="text-[9px] leading-relaxed text-amber-200/80">
+                不转码提示：上方格式/分辨率/码率仅记录在结果信息中，下载文件与上游完全一致。
+              </p>
+            </Section>
+          )
+        })()}
+
+        {/* 字幕：SRT 下载 */}
+        {node.type === 'subtitle' && outputs.subtitle?.text && (
+          <Section title="字幕文件" icon={<Captions className="h-3 w-3" />}>
+            <OutputPreview output={outputs.subtitle} />
+          </Section>
+        )}
+
         {/* 端口与连线 */}
         <Section title="端口与连线" icon={<PlugZap className="h-3 w-3" />}>
           <div className="space-y-1.5">
             {spec.inputs.length === 0 && spec.outputs.length === 0 && (
               <p className="text-[10px] text-zinc-600">该节点无端口</p>
             )}
-            {spec.inputs.map((inp) => {
-              const meta = DATA_KIND_META[inp.kind]
+            {visibleInputPorts(node.type ?? '', spec, params, connectedInputHandles).map((inp) => {
+              const meta = kindMeta(inp.kind)
               const connected = connectedInputHandles.has(inp.id)
+              const count = inEdges.filter((e) => e.targetHandle === inp.id).length
               return (
                 <div key={inp.id} className="flex items-center gap-2 rounded-lg border border-zinc-800/80 bg-zinc-900/50 px-2.5 py-1.5">
                   <span className={cn('h-1.5 w-1.5 rounded-full', meta.dot)} />
                   <span className="text-[10px] text-zinc-300">{inp.label}</span>
-                  <span className="text-[8px] text-zinc-600">输入 · {meta.label}</span>
+                  <span className="text-[8px] text-zinc-600">
+                    输入 · {meta.label}
+                    {portMultiple(inp) ? ' · 可多线汇入' : ''}
+                    {portHidden(inp) ? ' · 旧端口' : ''}
+                  </span>
                   <span
                     className={cn(
                       'ml-auto rounded px-1.5 py-0.5 text-[8px]',
@@ -421,17 +577,17 @@ function InspectorBody({ nodeId }: { nodeId: string }) {
                           : 'bg-zinc-800 text-zinc-500',
                     )}
                   >
-                    {connected ? '已连接' : inp.required ? '未连接 · 必需' : '未连接'}
+                    {connected ? (portMultiple(inp) ? `已连 ${count} 项` : '已连接') : inp.required ? '未连接 · 必需' : '未连接'}
                   </span>
                 </div>
               )
             })}
             {spec.outputs.map((out) => {
-              const meta = DATA_KIND_META[out.kind]
+              const meta = kindMeta(out.kind)
               const connected = outEdges.some((e) => e.sourceHandle === out.id)
               /* 素材引用节点仅激活与 assetKind 匹配的输出端口 */
               const inactive =
-                node.type === 'asset' &&
+                (node.type === 'asset' || node.type === 'material') &&
                 out.kind !== String(params.assetKind ?? 'image')
               return (
                 <div
@@ -443,7 +599,10 @@ function InspectorBody({ nodeId }: { nodeId: string }) {
                 >
                   <span className={cn('h-1.5 w-1.5 rounded-full', meta.dot)} />
                   <span className="text-[10px] text-zinc-300">{out.label}</span>
-                  <span className="text-[8px] text-zinc-600">输出 · {meta.label}</span>
+                  <span className="text-[8px] text-zinc-600">
+                    输出 · {meta.label}
+                    {portHidden(out) ? ' · 旧端口' : ''}
+                  </span>
                   <span
                     className={cn(
                       'ml-auto rounded px-1.5 py-0.5 text-[8px]',
@@ -456,6 +615,16 @@ function InspectorBody({ nodeId }: { nodeId: string }) {
               )
             })}
           </div>
+          {node.type === 'concat' && (
+            <p className="text-[9px] leading-relaxed text-zinc-600">
+              段数 segmentCount（2–8）控制显示与实际参与拼接；超出段数的连线仍显示但不参与拼接，结果会明示忽略段数。
+            </p>
+          )}
+          {node.type === 'inpaint' && (
+            <p className="text-[9px] leading-relaxed text-pink-300/70">
+              mask 端口连接蒙版图（白=重绘区），文本端口描述重绘内容。
+            </p>
+          )}
         </Section>
 
         {/* 输出结果 */}
@@ -465,9 +634,9 @@ function InspectorBody({ nodeId }: { nodeId: string }) {
               out ? (
                 <div key={handleId} className="space-y-1.5">
                   <div className="flex items-center gap-1.5">
-                    <span className={cn('h-1.5 w-1.5 rounded-full', DATA_KIND_META[out.kind].dot)} />
+                    <span className={cn('h-1.5 w-1.5 rounded-full', kindMeta(out.kind).dot)} />
                     <span className="text-[9px] font-medium text-zinc-400">
-                      {handleId} · {DATA_KIND_META[out.kind].label}
+                      {handleId} · {kindMeta(out.kind).label}{outputItems(out).length > 1 ? ` · ${outputItems(out).length} 项集合` : ''}
                     </span>
                   </div>
                   <OutputPreview output={out} />

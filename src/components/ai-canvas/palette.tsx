@@ -4,24 +4,7 @@
  * 左侧节点面板：分组展示全部节点，支持拖拽 / 点击添加
  */
 import { useReactFlow } from '@xyflow/react'
-import {
-  Type,
-  ImagePlus,
-  Sparkles,
-  Palette as PaletteIcon,
-  Wand2,
-  Clapperboard,
-  Film,
-  Image as ImageIcon,
-  MonitorPlay,
-  AudioLines,
-  Volume2,
-  Merge,
-  Layers,
-  PackageOpen,
-  ChevronDown,
-  GripVertical,
-} from 'lucide-react'
+import { ChevronDown, GripVertical } from 'lucide-react'
 import { useState } from 'react'
 import { cn } from '@/lib/utils'
 import {
@@ -31,23 +14,7 @@ import {
 } from '@/lib/ai-canvas/types'
 import { useCanvasStore } from '@/lib/ai-canvas/store'
 import { getAccent } from './nodes/accents'
-
-const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
-  Type,
-  ImagePlus,
-  Sparkles,
-  Palette: PaletteIcon,
-  Wand2,
-  Clapperboard,
-  Film,
-  Image: ImageIcon,
-  MonitorPlay,
-  AudioLines,
-  Volume2,
-  Merge,
-  Layers,
-  PackageOpen,
-}
+import { SpecBadge, SpecIcon, visibleSpecs } from './nodes/node-ui'
 
 export function Palette() {
   const open = useCanvasStore((s) => s.paletteOpen)
@@ -91,7 +58,7 @@ export function Palette() {
       <div className="flex-1 space-y-4 overflow-y-auto px-3 pb-4 scrollbar-thin">
         {categories.map((cat) => {
           const key = cat as NodeCategory
-          const items = NODE_TYPE_LIST.filter((n) => n.category === key)
+          const items = visibleSpecs(NODE_TYPE_LIST).filter((n) => n.category === key)
           if (items.length === 0) return null
           const isCollapsed = collapsed[key]
           return (
@@ -108,7 +75,6 @@ export function Palette() {
                 <div className="space-y-1.5">
                   {items.map((item) => {
                     const accent = getAccent(item.accent)
-                    const Icon = ICONS[item.icon] ?? GripVertical
                     return (
                       <div
                         key={item.type}
@@ -136,10 +102,13 @@ export function Palette() {
                               accent.text,
                             )}
                           >
-                            <Icon className="h-3.5 w-3.5" />
+                            <SpecIcon spec={item} className="h-3.5 w-3.5" />
                           </span>
-                          <div className="min-w-0">
-                            <p className="truncate text-[11px] font-medium text-zinc-200">{item.name}</p>
+                          <div className="min-w-0 flex-1">
+                            <p className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-200">
+                              <span className="truncate">{item.name}</span>
+                              <SpecBadge spec={item} />
+                            </p>
                             <p className="truncate text-[9px] text-zinc-500">{item.description}</p>
                           </div>
                           <GripVertical className="ml-auto h-3 w-3 shrink-0 text-zinc-700 opacity-0 transition group-hover:opacity-100" />

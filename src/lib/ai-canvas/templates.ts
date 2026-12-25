@@ -11,6 +11,8 @@ export interface WorkflowTemplate {
   /** 模板分类（模板库顶部 chips 过滤用） */
   category: string
   tag: string
+  /** 模板徽标（如含浏览器合成节点时标注「浏览器合成」） */
+  badge?: string
   gradient: string
   build: () => { nodes: Node<CanvasNodeData>[]; edges: Edge[] }
 }
@@ -66,7 +68,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
           text: '清晨的江南水乡，薄雾笼罩河面，一叶乌篷船缓缓划过石桥，阳光穿透雾气形成丁达尔效应，电影质感',
         }),
         node('t2', 'textToVideo', 480, 120, { quality: 'quality', withAudio: true }),
-        node('t3', 'videoPreview', 940, 140),
+        node('t3', 'export', 940, 140),
       ],
       edges: [edge('t1', 'text', 't2', 'text'), edge('t2', 'video', 't3', 'video')],
     }),
@@ -80,12 +82,12 @@ export const TEMPLATES: WorkflowTemplate[] = [
     gradient: 'from-orange-500/20 via-amber-500/10 to-transparent',
     build: () => ({
       nodes: [
-        node('i1', 'imageUpload', 60, 200),
+        node('i1', 'material', 60, 200, { source: 'upload', assetKind: 'image' }),
         node('i2', 'prompt', 60, 400, {
           text: '镜头缓缓推进，发丝随风轻扬，光影流动',
         }),
         node('i3', 'imageToVideo', 460, 220, { quality: 'quality' }),
-        node('i4', 'videoPreview', 920, 240),
+        node('i4', 'export', 920, 240),
       ],
       edges: [
         edge('i1', 'image', 'i3', 'image'),
@@ -109,8 +111,8 @@ export const TEMPLATES: WorkflowTemplate[] = [
         node('f2', 'enhancer', 360, 220, { style: 'cinematic', target: 'video' }),
         node('f3', 'imageGen', 700, 60, { size: '1024x576' }),
         node('f4', 'imageToVideo', 1080, 200, { quality: 'quality' }),
-        node('f5', 'videoPreview', 1460, 220),
-        node('f6', 'imagePreview', 1080, 480),
+        node('f5', 'export', 1460, 220),
+        node('f6', 'export', 1080, 480),
       ],
       edges: [
         edge('f1', 'text', 'f2', 'text'),
@@ -144,6 +146,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
     description: '文案配音 + 画面生成 + 成片合成，一键出成品',
     category: '营销带货',
     tag: '自媒体',
+    badge: '浏览器合成',
     gradient: 'from-rose-500/20 via-fuchsia-500/10 to-transparent',
     build: () => ({
       nodes: [
@@ -151,13 +154,13 @@ export const TEMPLATES: WorkflowTemplate[] = [
           text: '欢迎来到未来科技实验室。在这里，每一份创意都会被 AI 放大百倍。今天，让我们一起见证想象力的诞生。',
         }),
         node('v2', 'tts', 460, 60, { voice: 'tongtong', speed: 1 }),
-        node('v3', 'audioPreview', 860, 80),
+        node('v3', 'export', 860, 80),
         node('v4', 'prompt', 60, 420, {
           text: '未来感科技实验室内部，全息投影界面漂浮在空中，蓝紫色光线交织，镜头缓慢横移',
         }),
         node('v5', 'textToVideo', 460, 380, { quality: 'quality', withAudio: false }),
         node('v6', 'avMerge', 1260, 200, { keepOriginal: false, audioVolume: 1, durationMode: 'video' }),
-        node('v7', 'videoPreview', 1640, 220),
+        node('v7', 'export', 1640, 220),
       ],
       edges: [
         edge('v1', 'text', 'v2', 'text'),
@@ -178,7 +181,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
     gradient: 'from-orange-500/20 via-rose-500/10 to-transparent',
     build: () => ({
       nodes: [
-        node('p1', 'imageUpload', 40, 240),
+        node('p1', 'material', 40, 240, { source: 'upload', assetKind: 'image' }),
         node('p2', 'imageEdit', 440, 200, {
           prompt: '将产品置于高级感展示台，柔和的摄影棚灯光，背景是渐变的暖色丝绸帷幕，商业广告质感',
         }),
@@ -186,8 +189,8 @@ export const TEMPLATES: WorkflowTemplate[] = [
           text: '镜头围绕产品缓缓环绕一周，灯光从侧面扫过，呈现高级质感',
         }),
         node('p4', 'imageToVideo', 860, 220, { quality: 'quality' }),
-        node('p5', 'imagePreview', 860, 500),
-        node('p6', 'videoPreview', 1280, 240),
+        node('p5', 'export', 860, 500),
+        node('p6', 'export', 1280, 240),
       ],
       edges: [
         edge('p1', 'image', 'p2', 'image'),
@@ -204,6 +207,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
     description: '三段分镜并行生成 → 转场拼接 → AI 配音 → 合成出片',
     category: '短剧创作',
     tag: '大片推荐',
+    badge: '浏览器合成',
     gradient: 'from-cyan-500/20 via-sky-500/10 to-transparent',
     build: () => ({
       nodes: [
@@ -227,10 +231,10 @@ export const TEMPLATES: WorkflowTemplate[] = [
           text: '每一座山，都是一次成长的邀请。走过清晨的雾，穿过正午的城，我们终于在黄昏的顶端，遇见更辽阔的自己。',
         }, '旁白文案'),
         node('t1', 'tts', 1200, 680, { voice: 'tongtong', speed: 1 }, 'AI 配音'),
-        node('ap', 'audioPreview', 1560, 700),
+        node('ap', 'export', 1560, 700),
         /* 合成成片 */
         node('m1', 'avMerge', 1200, 280, { keepOriginal: false, audioVolume: 1, durationMode: 'audio' }, '成片合成'),
-        node('vp', 'videoPreview', 1580, 300),
+        node('vp', 'export', 1580, 300),
       ],
       edges: [
         edge('s1', 'text', 'tv1', 'text'),
@@ -254,6 +258,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
       '粘贴小说原文，AI 改编剧本并分镜为三幕，成片 + 旁白配音（示例为古城少年题材，可替换为任意小说文本）',
     category: '短剧创作',
     tag: 'AI 编剧',
+    badge: '浏览器合成',
     gradient: 'from-fuchsia-500/20 via-violet-500/10 to-transparent',
     build: () => ({
       nodes: [
@@ -339,7 +344,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
           '旁白配音',
         ),
         node('nd11', 'avMerge', 1860, 340, { keepOriginal: false, audioVolume: 1, durationMode: 'audio' }, '成片合成'),
-        node('nd12', 'videoPreview', 2220, 360, {}, '成片预览'),
+        node('nd12', 'export', 2220, 360, {}, '成片导出'),
       ],
       edges: [
         edge('nd1', 'text', 'nd2', 'text'),
@@ -365,18 +370,19 @@ export const TEMPLATES: WorkflowTemplate[] = [
       '从素材库选择已上传的音乐，AI 生成三段意境画面，叠化拼接后与音乐合成 MV 成片（载入后请先把音乐插入画布并接通音频线）',
     category: '音乐 MV',
     tag: '音乐创作',
+    badge: '浏览器合成',
     gradient: 'from-pink-500/20 via-rose-500/10 to-transparent',
     build: () => ({
       nodes: [
         node(
           'mv1',
-          'asset',
+          'material',
           40,
           420,
-          { assetKind: 'audio', assetUrl: '', assetName: '' },
+          { source: 'library', assetKind: 'audio', assetUrl: '', assetName: '' },
           '音乐素材（待选择）',
         ),
-        node('mv2', 'audioPreview', 420, 160, {}, '音频预览'),
+        node('mv2', 'export', 420, 160, {}, '音频导出'),
         node(
           'mv3',
           'textToVideo',
@@ -432,7 +438,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
           { keepOriginal: false, audioVolume: 1, durationMode: 'audio' },
           '成片合成',
         ),
-        node('mv8', 'videoPreview', 1560, 580, {}, '成片预览'),
+        node('mv8', 'export', 1560, 580, {}, '成片导出'),
       ],
       edges: [
         edge('mv1', 'audio', 'mv2', 'audio'),
@@ -452,6 +458,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
       '输入城市与亮点，AI 改编宣传片文案与画面基调，三路画面（地标 / 人文 / 夜景）与城市旁白合成文旅大片（示例为虚构古城澜溪）',
     category: '营销宣传',
     tag: '文旅',
+    badge: '浏览器合成',
     gradient: 'from-sky-500/20 via-cyan-500/10 to-transparent',
     build: () => ({
       nodes: [
@@ -541,7 +548,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
           { keepOriginal: false, audioVolume: 1, durationMode: 'audio' },
           '成片合成',
         ),
-        node('cp9', 'videoPreview', 1840, 440, {}, '成片预览'),
+        node('cp9', 'export', 1840, 440, {}, '成片导出'),
       ],
       edges: [
         edge('cp1', 'text', 'cp2', 'text'),
@@ -565,6 +572,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
       '知识点文案配音讲解，AI 绘制两张科普示意图并让插图动起来，拼接合成图解动画（示例为「天空为什么是蓝色的」，可替换任意知识点）',
     category: '知识创作',
     tag: '科普',
+    badge: '浏览器合成',
     gradient: 'from-emerald-500/20 via-teal-500/10 to-transparent',
     build: () => ({
       nodes: [
@@ -642,7 +650,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
           { keepOriginal: false, audioVolume: 1, durationMode: 'audio' },
           '成片合成',
         ),
-        node('sv10', 'videoPreview', 1920, 380, {}, '成片预览'),
+        node('sv10', 'export', 1920, 380, {}, '成片导出'),
       ],
       edges: [
         edge('sv1', 'text', 'sv2', 'text'),
@@ -665,6 +673,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
       '产品卖点一键扩写为口播文案并 AI 配音，上传产品图生成动态展示镜头，合成带货成片（载入后请上传产品图，可按需修改口播文案）',
     category: '营销带货',
     tag: '开箱',
+    badge: '浏览器合成',
     gradient: 'from-orange-500/20 via-amber-500/10 to-transparent',
     build: () => ({
       nodes: [
@@ -680,7 +689,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
         ),
         node('ub2', 'enhancer', 400, 100, { style: 'auto', target: 'video' }, '带货文案'),
         node('ub3', 'tts', 760, 80, { voice: 'tongtong', speed: 1 }, 'AI 口播'),
-        node('ub4', 'imageUpload', 40, 500, {}, '产品图'),
+        node('ub4', 'material', 40, 500, { source: 'upload', assetKind: 'image' }, '产品图'),
         node(
           'ub5',
           'imageToVideo',
@@ -702,7 +711,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
           { keepOriginal: false, audioVolume: 1, durationMode: 'audio' },
           '成片合成',
         ),
-        node('ub7', 'videoPreview', 1140, 320, {}, '成片预览'),
+        node('ub7', 'export', 1140, 320, {}, '成片导出'),
       ],
       edges: [
         edge('ub1', 'text', 'ub2', 'text'),
@@ -721,6 +730,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
       '三幕悬疑短剧：铺垫 → 异常 → 反转，纯提示词分镜直接生成三段画面，叠化拼接后配旁白成片（示例为「当票之谜」题材，三段分镜可整体替换）',
     category: '短剧创作',
     tag: '悬疑反转',
+    badge: '浏览器合成',
     gradient: 'from-rose-500/20 via-zinc-500/10 to-transparent',
     build: () => ({
       nodes: [
@@ -772,10 +782,10 @@ export const TEMPLATES: WorkflowTemplate[] = [
           '旁白文案',
         ),
         node('st1', 'tts', 1200, 680, { voice: 'tongtong', speed: 0.9 }, 'AI 配音'),
-        node('sap', 'audioPreview', 1560, 700),
+        node('sap', 'export', 1560, 700),
         /* 合成成片 */
         node('sm1', 'avMerge', 1200, 280, { keepOriginal: false, audioVolume: 1, durationMode: 'audio' }, '成片合成'),
-        node('svp', 'videoPreview', 1580, 300, {}, '成片预览'),
+        node('svp', 'export', 1580, 300, {}, '成片导出'),
       ],
       edges: [
         edge('sd1', 'text', 'stv1', 'text'),
@@ -799,6 +809,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
       '都市情感竖屏短剧：深夜加班 → 末班地铁 → 天台日出三段直切快剪，提示词内置竖屏 9:16 构图描述，无需配音直出成片',
     category: '短剧创作',
     tag: '竖屏 9:16',
+    badge: '浏览器合成',
     gradient: 'from-fuchsia-500/20 via-pink-500/10 to-transparent',
     build: () => ({
       nodes: [
@@ -836,7 +847,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
         node('vetv2', 'textToVideo', 420, 360, { quality: 'quality', withAudio: false }, '文生视频 · 地铁'),
         node('vetv3', 'textToVideo', 420, 680, { quality: 'quality', withAudio: false }, '文生视频 · 日出'),
         node('vec1', 'concat', 820, 300, { transition: 'none', transitionDuration: 0.5, fitMode: 'crop', fastPreview: false }, '三镜快切'),
-        node('vevp', 'videoPreview', 1200, 320, {}, '成片预览'),
+        node('vevp', 'export', 1200, 320, {}, '成片导出'),
       ],
       edges: [
         edge('ve1', 'text', 'vetv1', 'text'),
@@ -856,6 +867,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
       '歌词或主题经 AI 提炼意象，生成起承转三段写意画面，叠化拼接后与素材库音乐合成 MV 成片（示例歌词可整体替换；载入后请先把音乐插入画布并接通音频线）',
     category: '音乐 MV',
     tag: '写意',
+    badge: '浏览器合成',
     gradient: 'from-violet-500/20 via-pink-500/10 to-transparent',
     build: () => ({
       nodes: [
@@ -913,10 +925,10 @@ export const TEMPLATES: WorkflowTemplate[] = [
         node('lm7', 'textToVideo', 1100, 360, { quality: 'quality', withAudio: false }, '画面 · 承'),
         node('lm8', 'textToVideo', 1100, 700, { quality: 'quality', withAudio: false }, '画面 · 转'),
         node('lm9', 'concat', 1460, 320, { transition: 'fade', transitionDuration: 1, fitMode: 'crop', fastPreview: false }, '三段拼接'),
-        node('lm10', 'asset', 40, 560, { assetKind: 'audio', assetUrl: '', assetName: '' }, '音乐素材（待选择）'),
-        node('lm11', 'audioPreview', 1820, 680, {}, '音频预览'),
+        node('lm10', 'material', 40, 560, { source: 'library', assetKind: 'audio', assetUrl: '', assetName: '' }, '音乐素材（待选择）'),
+        node('lm11', 'export', 1820, 680, {}, '音频导出'),
         node('lm12', 'avMerge', 1820, 340, { keepOriginal: false, audioVolume: 1, durationMode: 'audio' }, '成片合成'),
-        node('lm13', 'videoPreview', 2180, 360, {}, '成片预览'),
+        node('lm13', 'export', 2180, 360, {}, '成片导出'),
       ],
       edges: [
         edge('lm1', 'text', 'lm2', 'text'),
@@ -943,6 +955,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
       '四段强节奏画面按运动动词卡点硬切：点火 → 爆发 → 飞驰 → 水花炸裂，无转场直切冲击力拉满（可自行在拼接后接入音乐素材合成完整 MV）',
     category: '音乐 MV',
     tag: '卡点混剪',
+    badge: '浏览器合成',
     gradient: 'from-amber-500/20 via-rose-500/10 to-transparent',
     build: () => ({
       nodes: [
@@ -991,7 +1004,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
         node('bctv3', 'textToVideo', 420, 660, { quality: 'quality', withAudio: false }, '文生视频 · 飞驰'),
         node('bctv4', 'textToVideo', 420, 980, { quality: 'quality', withAudio: false }, '文生视频 · 炸裂'),
         node('bcc1', 'concat', 820, 480, { transition: 'none', transitionDuration: 0.5, fitMode: 'crop', fastPreview: false }, '四段硬切'),
-        node('bcvp', 'videoPreview', 1200, 500, {}, '成片预览'),
+        node('bcvp', 'export', 1200, 500, {}, '成片导出'),
       ],
       edges: [
         edge('bc1', 'text', 'bctv1', 'text'),
@@ -1013,6 +1026,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
       '悬念开场三秒钩子 → 产品场景化特写 → 揭晓亮相：上传产品图 AI 重绘后动态展示，配悬念旁白合成预热片（载入后请上传产品图，悬念开场可先跑）',
     category: '营销宣传',
     tag: '发布会',
+    badge: '浏览器合成',
     gradient: 'from-yellow-500/20 via-amber-500/10 to-transparent',
     build: () => ({
       nodes: [
@@ -1027,7 +1041,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
           '悬念开场提示词',
         ),
         node('pl2', 'textToVideo', 420, 40, { quality: 'quality', withAudio: false }, '悬念开场画面'),
-        node('pl3', 'imageUpload', 40, 520, {}, '产品图（待上传）'),
+        node('pl3', 'material', 40, 520, { source: 'upload', assetKind: 'image' }, '产品图（待上传）'),
         node(
           'pl4',
           'imageEdit',
@@ -1039,7 +1053,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
           },
           '场景化重绘',
         ),
-        node('pl5', 'imagePreview', 820, 500, {}, '重绘预览'),
+        node('pl5', 'export', 820, 500, {}, '重绘导出'),
         node(
           'pl6',
           'imageToVideo',
@@ -1066,7 +1080,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
         ),
         node('pl9', 'tts', 1560, 620, { voice: 'tongtong', speed: 0.9 }, 'AI 配音'),
         node('pl10', 'avMerge', 1560, 240, { keepOriginal: false, audioVolume: 1, durationMode: 'audio' }, '成片合成'),
-        node('pl11', 'videoPreview', 1920, 260, {}, '成片预览'),
+        node('pl11', 'export', 1920, 260, {}, '成片导出'),
       ],
       edges: [
         edge('pl1', 'text', 'pl2', 'text'),
@@ -1089,6 +1103,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
       '节日氛围三景（灯火 / 团圆 / 烟花）拼接，配品牌祝福语 AI 配音合成贺岁祝福片（示例为春节题材，可替换为中秋 / 圣诞等任意节日）',
     category: '营销宣传',
     tag: '节日祝福',
+    badge: '浏览器合成',
     gradient: 'from-red-500/20 via-orange-500/10 to-transparent',
     build: () => ({
       nodes: [
@@ -1137,9 +1152,9 @@ export const TEMPLATES: WorkflowTemplate[] = [
           '祝福语文案',
         ),
         node('fgt1', 'tts', 1200, 680, { voice: 'tongtong', speed: 1 }, 'AI 配音'),
-        node('fgap', 'audioPreview', 1560, 700),
+        node('fgap', 'export', 1560, 700),
         node('fgm1', 'avMerge', 1200, 280, { keepOriginal: false, audioVolume: 1, durationMode: 'audio' }, '成片合成'),
-        node('fgvp', 'videoPreview', 1580, 300, {}, '成片预览'),
+        node('fgvp', 'export', 1580, 300, {}, '成片导出'),
       ],
       edges: [
         edge('fg1', 'text', 'fgtv1', 'text'),
@@ -1163,6 +1178,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
       '文明古迹微纪录片：凿窟 / 盛世 / 守护三段历史场景重现，电影级画面配沉稳解说词 AI 配音合成（示例为敦煌石窟题材，可替换任意文明 / 古迹主题）',
     category: '知识创作',
     tag: '纪录片',
+    badge: '浏览器合成',
     gradient: 'from-amber-500/20 via-yellow-500/10 to-transparent',
     build: () => ({
       nodes: [
@@ -1212,7 +1228,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
         node('hdtv3', 'textToVideo', 780, 1080, { quality: 'quality', withAudio: false }, '文生视频 · 守护'),
         node('hdc1', 'concat', 1160, 720, { transition: 'fade', transitionDuration: 0.8, fitMode: 'crop', fastPreview: false }, '三段拼接'),
         node('hdm1', 'avMerge', 1520, 440, { keepOriginal: false, audioVolume: 1, durationMode: 'audio' }, '成片合成'),
-        node('hdvp', 'videoPreview', 1880, 460, {}, '成片预览'),
+        node('hdvp', 'export', 1880, 460, {}, '成片导出'),
       ],
       edges: [
         edge('hd1', 'text', 'hd2', 'text'),
@@ -1235,6 +1251,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
       '童话绘本三页插画（明快扁平风）由 AI 绘制并生成轻动画，串成翻页故事，配温柔讲述配音合成（示例为「小云朵棉花糖」，故事与插画可整体替换）',
     category: '知识创作',
     tag: '亲子',
+    badge: '浏览器合成',
     gradient: 'from-lime-500/20 via-emerald-500/10 to-transparent',
     build: () => ({
       nodes: [
@@ -1323,7 +1340,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
         ),
         node('kpc1', 'concat', 780, 760, { transition: 'fade', transitionDuration: 0.6, fitMode: 'crop', fastPreview: false }, '三页拼接'),
         node('kpm1', 'avMerge', 1140, 440, { keepOriginal: false, audioVolume: 1, durationMode: 'audio' }, '成片合成'),
-        node('kpvp', 'videoPreview', 1500, 460, {}, '成片预览'),
+        node('kpvp', 'export', 1500, 460, {}, '成片导出'),
       ],
       edges: [
         edge('kp1', 'text', 'kp2', 'text'),
@@ -1346,6 +1363,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
       '三段治愈系风光（湖畔晨雾 / 山间公路 / 海岸日落）叠化拼接，配轻松旁白合成慢节奏旅行 Vlog（示例为滇西北题材，可替换任意目的地与行程）',
     category: '生活记录',
     tag: '治愈',
+    badge: '浏览器合成',
     gradient: 'from-teal-500/20 via-emerald-500/10 to-transparent',
     build: () => ({
       nodes: [
@@ -1394,9 +1412,9 @@ export const TEMPLATES: WorkflowTemplate[] = [
           'Vlog 旁白',
         ),
         node('tvt1', 'tts', 1200, 680, { voice: 'tongtong', speed: 1 }, 'AI 配音'),
-        node('tvap', 'audioPreview', 1560, 700),
+        node('tvap', 'export', 1560, 700),
         node('tvm1', 'avMerge', 1200, 280, { keepOriginal: false, audioVolume: 1, durationMode: 'audio' }, '成片合成'),
-        node('tvvp', 'videoPreview', 1580, 300, {}, '成片预览'),
+        node('tvvp', 'export', 1580, 300, {}, '成片导出'),
       ],
       edges: [
         edge('tv1', 'text', 'tvtv1', 'text'),
@@ -1420,6 +1438,7 @@ export const TEMPLATES: WorkflowTemplate[] = [
       '一碗葱油拌面的治愈短片：食材特写 → 烹饪烟火 → 成品挑面三镜成片，暖色调烟火气提示词，配旁白（不需要配音时可断开音频线直接预览拼接）',
     category: '生活记录',
     tag: '烟火气',
+    badge: '浏览器合成',
     gradient: 'from-orange-500/20 via-amber-500/10 to-transparent',
     build: () => ({
       nodes: [
@@ -1468,9 +1487,9 @@ export const TEMPLATES: WorkflowTemplate[] = [
           '旁白文案',
         ),
         node('fft1', 'tts', 1200, 680, { voice: 'tongtong', speed: 1 }, 'AI 配音（可选）'),
-        node('ffap', 'audioPreview', 1560, 700),
+        node('ffap', 'export', 1560, 700),
         node('ffm1', 'avMerge', 1200, 280, { keepOriginal: false, audioVolume: 1, durationMode: 'audio' }, '成片合成'),
-        node('ffvp', 'videoPreview', 1580, 300, {}, '成片预览'),
+        node('ffvp', 'export', 1580, 300, {}, '成片导出'),
       ],
       edges: [
         edge('ff1', 'text', 'fftv1', 'text'),

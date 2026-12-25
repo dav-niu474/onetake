@@ -113,6 +113,16 @@ export const ACCENTS: Record<string, AccentClasses> = {
     glow: 'shadow-[0_0_28px_-8px_rgba(113,113,122,0.55)]',
     hex: '#a1a1aa',
   },
+  rose: {
+    text: 'text-rose-400',
+    chipBg: 'bg-rose-500/15',
+    softBg: 'bg-rose-500/10',
+    border: 'border-rose-500/30',
+    solid: 'bg-rose-500',
+    gradient: 'from-rose-500/15 to-transparent',
+    glow: 'shadow-[0_0_28px_-8px_rgba(244,63,94,0.55)]',
+    hex: '#fb7185',
+  },
 }
 
 export function getAccent(name: string | undefined): AccentClasses {

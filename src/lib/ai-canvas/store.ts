@@ -517,10 +517,24 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
       get().showToast('error', '端口类型不匹配，无法连接')
       return
     }
-    // 同一目标输入端口仅保留一条连线
-    const filtered = edges.filter(
-      (e) => !(e.target === conn.target && e.targetHandle === conn.targetHandle),
+    // multiple 端口多线汇入：保留已有连线，仅去重完全相同的一条；
+    // 普通端口同一目标输入仅保留一条连线（新线替换旧线）
+    const targetPort = NODE_SPECS[tgt.type as string]?.inputs.find(
+      (i) => i.id === conn.targetHandle,
     )
+    const filtered = targetPort?.multiple
+      ? edges.filter(
+          (e) =>
+            !(
+              e.source === conn.source &&
+              e.sourceHandle === conn.sourceHandle &&
+              e.target === conn.target &&
+              e.targetHandle === conn.targetHandle
+            ),
+        )
+      : edges.filter(
+          (e) => !(e.target === conn.target && e.targetHandle === conn.targetHandle),
+        )
     const newEdge: Edge = {
       id: `e_${conn.source}_${conn.sourceHandle}_${conn.target}_${conn.targetHandle}`,
       source: conn.source,
@@ -608,14 +622,34 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
       dirty: options?.dirty === false ? s.dirty : true,
     })),
 
-  updateNodeParam: (id, key, value) =>
+  updateNodeParam: (id, key, value) => {
+    // M6：素材类型切换校验出边——已有连线从旧类型端口连出时拒绝切换并明示，
+    // 不留下类型不匹配的悬空连线（与 agent-ops setParam 校验一致）
+    const node = get().nodes.find((n) => n.id === id)
+    if (
+      node &&
+      (node.type === 'asset' || node.type === 'material') &&
+      key === 'assetKind' &&
+      String(node.data.params?.assetKind ?? 'image') !== String(value)
+    ) {
+      const conflict = get().edges.filter(
+        (e) => e.source === id && (e.sourceHandle ?? '') !== String(value),
+      )
+      if (conflict.length > 0) {
+        get().showToast(
+          'error',
+          `素材已有 ${conflict.length} 条连线从「${String(node.data.params?.assetKind ?? 'image')}」端口连出，切换类型会使连线失效：请先断开这些连线再切换`,
+        )
+        return
+      }
+    }
     set((s) => ({
       nodes: s.nodes.map((n) => {
         if (n.id !== id) return n
         const params = { ...n.data.params, [key]: value }
-        // 素材引用节点切换类型时清空输出（旧输出类型已不匹配）
+        // 素材节点（material / 旧 asset）切换类型时清空输出（旧输出类型已不匹配）
         const assetReset: Partial<CanvasNodeData> =
-          n.type === 'asset' && key === 'assetKind'
+          (n.type === 'asset' || n.type === 'material') && key === 'assetKind'
             ? {
                 outputs: {},
                 outputHistory: undefined,
@@ -635,7 +669,8 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
         }
       }),
       dirty: true,
-    })),
+    }))
+  },
 
   setNodeRunState: (id, state, extra) =>
     set((s) => ({

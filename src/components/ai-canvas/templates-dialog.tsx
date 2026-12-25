@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils'
 import { useCanvasStore } from '@/lib/ai-canvas/store'
 import { TEMPLATES } from '@/lib/ai-canvas/templates'
 import { NODE_SPECS } from '@/lib/ai-canvas/types'
+import { specBadge } from './nodes/node-ui'
 
 /** 节点 accent → 封面配色（与画布节点色系一致） */
 const ACCENT_HEX: Record<string, string> = {
@@ -31,6 +32,8 @@ interface TemplatePreview {
   labels: string[]
   nodes: PreviewNode[]
   edges: PreviewEdge[]
+  /** 模板内节点徽标（如含 avMerge/concat 的「浏览器合成」） */
+  badges: string[]
 }
 
 /** 把模板真实节点位置/连线归一化到 320×120 封面坐标 */
@@ -53,7 +56,17 @@ function buildPreview(tpl: (typeof TEMPLATES)[number]): TemplatePreview {
       label: String(n.data.label ?? ''),
     })
   })
+  const badges = Array.from(
+    new Set(
+      nodes.flatMap((n) => {
+        const spec = NODE_SPECS[n.type ?? '']
+        const badge = spec ? specBadge(spec) : undefined
+        return badge && badge !== '存量兼容' ? [badge] : []
+      }),
+    ),
+  )
   return {
+    badges,
     total: nodes.length,
     labels: nodes.slice(0, 5).map((n) => String(n.data.label ?? '')),
     nodes: [...placed.values()],
@@ -184,6 +197,15 @@ export function TemplatesDialog() {
                   <Workflow className="h-3 w-3 text-zinc-500" />
                   {preview.total} 节点
                 </span>
+                {preview.badges.map((badge) => (
+                  <span
+                    key={badge}
+                    className="absolute left-3 top-10 rounded-full border border-sky-400/30 bg-sky-500/15 px-2 py-0.5 text-[9px] font-medium text-sky-200 backdrop-blur"
+                    title={badge === '浏览器合成' ? '含成片合成/视频拼接，运行时在浏览器内合成' : badge}
+                  >
+                    {badge}
+                  </span>
+                ))}
 
                 <div className="min-h-0 flex-1 p-4">
                   <div className="flex items-center gap-2">

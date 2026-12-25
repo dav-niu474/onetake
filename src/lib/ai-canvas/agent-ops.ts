@@ -11,6 +11,7 @@
  * - parseAgentResponse：从模型输出中提取 { reply, ops } JSON
  */
 import {
+  CATEGORY_META,
   NODE_SPECS,
   createNodeData,
   defaultNodeLabel,
@@ -315,7 +316,10 @@ export function validateOps(rawOps: unknown, graph: AgentGraph): ValidateResult 
         const spec = NODE_SPECS[type]
         if (!spec) {
           reject(
-            `未知节点类型：${String(o.type)}（可用：${Object.keys(NODE_SPECS).join(' / ')}）`,
+            `未知节点类型：${String(o.type)}（可用：${Object.values(NODE_SPECS)
+              .filter((sp) => !sp.hidden)
+              .map((sp) => sp.type)
+              .join(' / ')}）`,
           )
           return
         }
@@ -406,13 +410,30 @@ export function validateOps(rawOps: unknown, graph: AgentGraph): ValidateResult 
           typeof o.sourceHandle === 'string' && o.sourceHandle ? o.sourceHandle : undefined
         let targetHandle =
           typeof o.targetHandle === 'string' && o.targetHandle ? o.targetHandle : undefined
-        // 端口省略时按数据类型推断唯一匹配
+        // 端口省略时按数据类型推断唯一匹配（跳过 hidden 旧端口；
+        // material/asset 只从 assetKind 激活的输出连出）
         if (!sourceHandle && !targetHandle) {
-          const pairs = srcSpec.outputs.flatMap((out) =>
-            tgtSpec.inputs
-              .filter((inp) => inp.kind === out.kind)
-              .map((inp) => ({ out, inp })),
-          )
+          const srcDataForInfer: CanvasNodeData = {
+            params: src.params,
+            runState: 'idle',
+            outputs: {},
+          }
+          const pairs = srcSpec.outputs
+            .filter((out) => !out.hidden)
+            .flatMap((out) =>
+              tgtSpec.inputs
+                .filter(
+                  (inp) =>
+                    !inp.hidden &&
+                    inp.kind === out.kind &&
+                    isConnectionValid(
+                      { type: src.type, handleId: out.id },
+                      { type: tgt.type, handleId: inp.id },
+                      srcDataForInfer,
+                    ),
+                )
+                .map((inp) => ({ out, inp })),
+            )
           if (pairs.length === 0) {
             reject(
               `「${src.label}」的输出（${srcSpec.outputs.map((p) => `${p.id}:${p.kind}`).join(' / ') || '无'}）与「${tgt.label}」的输入（${tgtSpec.inputs.map((p) => `${p.id}:${p.kind}`).join(' / ') || '无'}）没有类型匹配的端口`,
@@ -427,7 +448,7 @@ export function validateOps(rawOps: unknown, graph: AgentGraph): ValidateResult 
             reject(`「${tgt.label}」没有输入端口「${targetHandle}」`)
             return
           }
-          const out = srcSpec.outputs.find((p) => p.kind === inp.kind)
+          const out = srcSpec.outputs.find((p) => !p.hidden && p.kind === inp.kind)
           if (!out) {
             reject(`「${src.label}」没有 ${inp.kind} 类型的输出端口`)
             return
@@ -439,7 +460,7 @@ export function validateOps(rawOps: unknown, graph: AgentGraph): ValidateResult 
             reject(`「${src.label}」没有输出端口「${sourceHandle}」`)
             return
           }
-          const inp = tgtSpec.inputs.find((i) => i.kind === out.kind)
+          const inp = tgtSpec.inputs.find((i) => !i.hidden && i.kind === out.kind)
           if (!inp) {
             reject(`「${tgt.label}」没有 ${out.kind} 类型的输入端口`)
             return
@@ -465,8 +486,9 @@ export function validateOps(rawOps: unknown, graph: AgentGraph): ValidateResult 
               ? `「${src.label}」没有输出端口「${sourceHandle}」`
               : !inp
                 ? `「${tgt.label}」没有输入端口「${targetHandle}」`
-                : src.type === 'asset' && out.kind !== String(src.params.assetKind ?? 'image')
-                  ? `素材引用节点当前类型为 ${String(src.params.assetKind ?? 'image')}，不能从 ${out.kind} 端口连出`
+                : (src.type === 'asset' || src.type === 'material') &&
+                    out.kind !== String(src.params.assetKind ?? 'image')
+                  ? `素材节点当前类型为 ${String(src.params.assetKind ?? 'image')}，不能从 ${out.kind} 端口连出`
                   : `端口类型不匹配：${src.label}.${sourceHandle}（${out.kind}）→ ${tgt.label}.${targetHandle}（${inp.kind}）`,
           )
           return
@@ -487,13 +509,19 @@ export function validateOps(rawOps: unknown, graph: AgentGraph): ValidateResult 
           reject(`连线「${src.label}」→「${tgt.label}」会形成环路，工作流无法执行`)
           return
         }
-        const replaces = sim.edges.some(
-          (e) => e.target === tgt.id && e.targetHandle === targetHandle,
-        )
-        // 与画布 onConnect 一致：同一目标输入端口仅保留一条连线
-        sim.edges = sim.edges.filter(
-          (e) => !(e.target === tgt.id && e.targetHandle === targetHandle),
-        )
+        const targetPort = tgtSpec.inputs.find((i) => i.id === targetHandle)
+        const replaces =
+          !targetPort?.multiple &&
+          sim.edges.some(
+            (e) => e.target === tgt.id && e.targetHandle === targetHandle,
+          )
+        // 与画布 onConnect 一致：普通端口同一目标输入仅保留一条连线；
+        // multiple 端口多线汇入，保留已有连线
+        if (!targetPort?.multiple) {
+          sim.edges = sim.edges.filter(
+            (e) => !(e.target === tgt.id && e.targetHandle === targetHandle),
+          )
+        }
         sim.edges.push({
           source: src.id,
           sourceHandle: sourceHandle!,
@@ -509,7 +537,7 @@ export function validateOps(rawOps: unknown, graph: AgentGraph): ValidateResult 
             target: tgt.id,
             targetHandle,
           },
-          description: `连线「${src.label}」.${sourceHandle} →「${tgt.label}」.${targetHandle}${replaces ? '（替换该输入端口已有连线）' : ''}`,
+          description: `连线「${src.label}」.${sourceHandle} →「${tgt.label}」.${targetHandle}${replaces ? '（替换该输入端口已有连线）' : targetPort?.multiple ? '（多线汇入）' : ''}`,
         })
         return
       }
@@ -528,7 +556,7 @@ export function validateOps(rawOps: unknown, graph: AgentGraph): ValidateResult 
         }
         // 素材类型切换会改变激活的输出端口：已有连线若与新类型不合法则拒绝，
         // 不能留下一条类型对不上的连线让下游拿到错误素材
-        if (node.type === 'asset' && key === 'assetKind') {
+        if ((node.type === 'asset' || node.type === 'material') && key === 'assetKind') {
           const nextParams = { ...node.params, assetKind: o.value }
           const badEdges = sim.edges.filter((e) => {
             if (e.source !== node.id) return false
@@ -790,7 +818,7 @@ export function applyOpsToGraph(
         const data = createNodeData(op.type)
         data.label = op.label ?? defaultNodeLabel(op.type, count)
         if (op.params) data.params = { ...data.params, ...op.params }
-        if (op.type === 'asset') deriveAssetOutputs(data)
+        if (op.type === 'asset' || op.type === 'material') deriveAssetOutputs(data)
         const node: AgentGraphNode = {
           id,
           type: op.type,
@@ -809,9 +837,25 @@ export function applyOpsToGraph(
       case 'connect': {
         const source = resolve(op.source)
         const target = resolve(op.target)
-        edges = edges.filter(
-          (e) => !(e.target === target && e.targetHandle === op.targetHandle),
+        // 与画布 onConnect 一致：普通端口同一目标输入仅保留一条连线；
+        // multiple 端口多线汇入，保留已有连线（仅去重完全相同的一条）
+        const targetNode = nodes.find((n) => n.id === target)
+        const targetPort = NODE_SPECS[targetNode?.type ?? '']?.inputs.find(
+          (i) => i.id === op.targetHandle,
         )
+        edges = targetPort?.multiple
+          ? edges.filter(
+              (e) =>
+                !(
+                  e.source === source &&
+                  e.sourceHandle === op.sourceHandle &&
+                  e.target === target &&
+                  e.targetHandle === op.targetHandle
+                ),
+            )
+          : edges.filter(
+              (e) => !(e.target === target && e.targetHandle === op.targetHandle),
+            )
         edges.push({
           id: `e_${source}_${op.sourceHandle}_${target}_${op.targetHandle}`,
           source,
@@ -829,7 +873,7 @@ export function applyOpsToGraph(
           if (n.id !== id) return n
           const params = { ...n.data.params, [op.key]: op.value }
           const data = { ...n.data, params }
-          if (n.type === 'asset' && op.key === 'assetKind') {
+          if ((n.type === 'asset' || n.type === 'material') && op.key === 'assetKind') {
             // 与 store.updateNodeParam 一致：素材类型切换清空旧输出与候选历史
             data.outputs = {}
             data.outputHistory = undefined
@@ -839,7 +883,10 @@ export function applyOpsToGraph(
             data.progress = 0
           }
           // 改素材地址/类型后按新 params 重新派生 outputs（有 url 即就绪）
-          if (n.type === 'asset' && (op.key === 'assetUrl' || op.key === 'assetKind')) {
+          if (
+            (n.type === 'asset' || n.type === 'material') &&
+            (op.key === 'assetUrl' || op.key === 'assetKind')
+          ) {
             deriveAssetOutputs(data)
           }
           return { ...n, data }
@@ -947,11 +994,19 @@ function truncate(s: string, max: number): string {
 /** 节点目录摘要：类型/端口/参数白名单，供模型选型与填参 */
 export function buildNodeCatalog(): string {
   return Object.values(NODE_SPECS)
+    .filter((spec) => !spec.hidden)
     .map((spec) => {
       const ins = spec.inputs
-        .map((p) => `${p.id}:${p.kind}${p.required ? '(必需)' : ''}`)
+        .filter((p) => !p.hidden)
+        .map(
+          (p) =>
+            `${p.id}:${p.kind}${p.required ? '(必需)' : ''}${p.multiple ? '(多线汇入)' : ''}`,
+        )
         .join(', ')
-      const outs = spec.outputs.map((p) => `${p.id}:${p.kind}`).join(', ')
+      const outs = spec.outputs
+        .filter((p) => !p.hidden)
+        .map((p) => `${p.id}:${p.kind}`)
+        .join(', ')
       const params = spec.params
         .map((p) => {
           if (p.type === 'select')
@@ -961,7 +1016,7 @@ export function buildNodeCatalog(): string {
           return `${p.key}(string)`
         })
         .join(', ')
-      return `- ${spec.type}「${spec.name}」${spec.executable ? '' : '（不可执行）'}：${spec.description}；输入[${ins || '无'}] 输出[${outs || '无'}] 参数[${params || '无'}]`
+      return `- ${spec.type}「${spec.name}」[${CATEGORY_META[spec.category].label}]${spec.badge ? `（${spec.badge}）` : ''}${spec.executable ? '' : '（不可执行）'}：${spec.description}；输入[${ins || '无'}] 输出[${outs || '无'}] 参数[${params || '无'}]`
     })
     .join('\n')
 }
@@ -1020,7 +1075,7 @@ export function buildAgentSystemPrompt(graph: AgentGraph, focusIds: string[] = [
     '',
     '## 操作协议',
     '- {"op":"addNode","ref":"n1","type":"imageGen","label":"主视觉","params":{"prompt":"..."}} 新建节点；ref 是本批内引用名，后续操作用 ref 指代它。params 只能用目录中该节点的参数键。',
-    '- {"op":"connect","source":"n1或现有节点id","sourceHandle":"image","target":"n2","targetHandle":"image"} 连线；端口可省略（系统按数据类型推断），但多端口节点（如 concat 的 v1~v4、avMerge 的 video/audio）必须写明 targetHandle。源输出与目标输入的数据类型必须一致（text/image/video/audio）。',
+    '- {"op":"connect","source":"n1或现有节点id","sourceHandle":"image","target":"n2","targetHandle":"image"} 连线；端口可省略（系统按数据类型推断），但多端口节点（如 concat 的 v1~v8、avMerge 的 video/audio/music/subtitle、imageToVideo 的 image 首帧/lastFrame 尾帧/refs 参考图、export 的 image/video/audio/subtitle）必须写明 targetHandle。源输出与目标输入的数据类型必须一致（text/image/video/audio/subtitle/mask）。',
     '- {"op":"setParam","node":"id或ref","key":"prompt","value":"..."} 修改参数（key 必须在该节点参数白名单内，select 只能取目录列出的值，slider 数字不超范围）。',
     '- {"op":"setLabel","node":"id或ref","label":"新名称"} 重命名。',
     '- {"op":"move","node":"id或ref","position":{"x":0,"y":0}} 移动节点。新建节点不要给 position，系统自动布局。',
@@ -1029,8 +1084,8 @@ export function buildAgentSystemPrompt(graph: AgentGraph, focusIds: string[] = [
     '',
     '## 规则',
     '- 只能引用上面画布摘要中真实存在的节点 id，或本批 addNode 声明的 ref；绝不编造 id。',
-    '- 操作按顺序执行：先 addNode 再 connect/setParam。同一输入端口只保留一条连线，新连线会替换旧的。',
-    '- 搭流水线时把提示词写进 prompt 节点的 text 参数或生成节点的 prompt 参数，内容具体、有画面感。',
+    '- 操作按顺序执行：先 addNode 再 connect/setParam。普通输入端口只保留一条连线、新连线会替换旧的；标了「多线汇入」的端口（如 refs 参考图）可接多条连线，不要为汇入多张参考图而重复建节点。',
+    '- 搭流水线时把提示词写进 prompt（文本）节点的 text 参数或生成节点的 prompt 参数，内容具体、有画面感。素材用 material 节点（source=upload/library/url，assetKind 决定激活的输出端口），成片终点用 export 节点，不要用已下架的 imageUpload/asset/imagePreview/videoPreview/audioPreview。',
     '- 用户只是提问/闲聊、不需要改画布时，ops 给空数组，reply 正常回答。',
     `- 单批操作不超过 ${MAX_AGENT_OPS} 条。reply 用中文，简洁，不要复述 JSON。`,
   ].join('\n')

@@ -3,9 +3,10 @@
 /**
  * 工作流持久化：保存 / 自动保存 / 打开 / 删除 / 缩略图捕获
  */
-import { useCanvasStore } from './store'
+import { useCanvasStore, type CanvasGroup } from './store'
 import { resumeWorkflowTasks, syncOutputsAfterLoad } from './executor'
-import type { CanvasNodeData } from './types'
+import { createNodeData, NODE_SPECS, type CanvasNodeData, type NodeOutput } from './types'
+import { isBlobUrl, stripBlobOutputs } from './execution-guards'
 import type { Edge, Node, Viewport } from '@xyflow/react'
 
 /* ---------------- 视口持久化 ----------------
@@ -86,9 +87,151 @@ function stripDimmed<T extends { data?: unknown }>(edge: T): T {
   return { ...edge, data: Object.keys(rest).length > 0 ? rest : undefined }
 }
 
-function serializeGraph() {
+/**
+ * 载入归一化（存量兼容）：
+ * - 未知 / 旧节点类型（imageUpload、asset、*Preview 等）一律保留不丢弃，
+ *   其旧边端口 id（image / audio / v1–v4…）保持有效；
+ * - 已知类型补齐新参数默认值（enhancer.mode、concat.segmentCount、
+ *   avMerge.musicVolume 等），已有参数值不覆盖；
+ * - concat 的 segmentCount 不小于存量边实际用到的最大段号，
+ *   保证超数存量边对应的端口仍显示；
+ * - data / params / outputs 缺失或损坏时回退空结构，不整图报错。
+ */
+export function normalizeLoadedGraph(graph: {
+  nodes?: unknown
+  edges?: unknown
+  groups?: unknown
+}): {
+  nodes: Node<CanvasNodeData>[]
+  edges: Edge[]
+  groups: CanvasGroup[]
+} {
+  const rawEdges = Array.isArray(graph.edges) ? graph.edges : []
+  const edges = rawEdges
+    .filter(
+      (e): e is Edge =>
+        !!e &&
+        typeof e === 'object' &&
+        typeof (e as Edge).source === 'string' &&
+        typeof (e as Edge).target === 'string',
+    )
+    .map((e) => stripDimmed({ ...e, selected: false }))
+
+  // concat 存量边最大段号（v1–v8）
+  const concatMaxSegment = new Map<string, number>()
+  for (const e of edges) {
+    const m = /^v([1-8])$/.exec(e.targetHandle ?? '')
+    if (m) {
+      const seg = Number(m[1])
+      if (seg > (concatMaxSegment.get(e.target) ?? 0)) {
+        concatMaxSegment.set(e.target, seg)
+      }
+    }
+  }
+
+  const rawNodes = Array.isArray(graph.nodes) ? graph.nodes : []
+  const nodes = rawNodes
+    .filter(
+      (n): n is Node<CanvasNodeData> =>
+        !!n &&
+        typeof n === 'object' &&
+        typeof (n as Node<CanvasNodeData>).id === 'string' &&
+        typeof (n as Node<CanvasNodeData>).type === 'string',
+    )
+    .map((n) => {
+      const data = (n.data ?? {}) as CanvasNodeData
+      const existingParams =
+        data.params && typeof data.params === 'object' ? data.params : {}
+      const params: Record<string, unknown> = NODE_SPECS[n.type as string]
+        ? { ...createNodeData(n.type as string).params, ...existingParams }
+        : { ...existingParams }
+      if (n.type === 'concat') {
+        const wanted = concatMaxSegment.get(n.id) ?? 0
+        const current =
+          typeof params.segmentCount === 'number' ? params.segmentCount : 4
+        params.segmentCount = Math.min(8, Math.max(2, current, wanted))
+      }
+      // H4：存量存档里混入的 blob 临时地址刷新后必失效，载入时剥离不展示假结果
+      const cleanOutputs = stripBlobOutputs(
+        (data.outputs && typeof data.outputs === 'object'
+          ? data.outputs
+          : {}) as Record<string, NodeOutput>,
+      ).record
+      const cleanInputs = data.inputs
+        ? stripBlobOutputs(data.inputs as Record<string, NodeOutput>).record
+        : undefined
+      const cleanHistory = Array.isArray(data.outputHistory)
+        ? data.outputHistory
+            .map((h) => ({
+              ...h,
+              outputs: stripBlobOutputs(h.outputs as Record<string, NodeOutput>).record,
+            }))
+            .filter((h) => Object.keys(h.outputs).length > 0)
+        : undefined
+      if (isBlobUrl(params.assetUrl)) params.assetUrl = ''
+      return {
+        ...n,
+        selected: false,
+        position:
+          n.position &&
+          typeof n.position.x === 'number' &&
+          typeof n.position.y === 'number'
+            ? n.position
+            : { x: 0, y: 0 },
+        data: {
+          ...data,
+          params,
+          outputs: cleanOutputs,
+          ...(cleanInputs ? { inputs: cleanInputs } : { inputs: undefined }),
+          ...(cleanHistory
+            ? {
+                outputHistory: cleanHistory,
+                outputHistoryIndex: Math.min(
+                  typeof data.outputHistoryIndex === 'number'
+                    ? data.outputHistoryIndex
+                    : cleanHistory.length - 1,
+                  Math.max(0, cleanHistory.length - 1),
+                ),
+              }
+            : { outputHistory: undefined, outputHistoryIndex: undefined }),
+          runState: 'idle' as const,
+          progress: 0,
+        },
+      }
+    })
+
+  return {
+    nodes,
+    edges,
+    groups: Array.isArray(graph.groups)
+      ? (graph.groups as CanvasGroup[])
+      : [],
+  }
+}
+
+let lastBlobWarnSignature = ''
+
+/** 序列化存档：H4 blob 临时 URL 一律剥离（outputs/inputs/候选历史/素材地址），并计数供保存拦截提示 */
+export function serializeGraph() {
   const { nodes, edges } = useCanvasStore.getState()
-  const cleanNodes = nodes.map((n) => ({
+  let strippedBlobCount = 0
+  const cleanNodes = nodes.map((n) => {
+    const outputs = stripBlobOutputs(n.data.outputs as Record<string, NodeOutput>)
+    const inputs = n.data.inputs
+      ? stripBlobOutputs(n.data.inputs as Record<string, NodeOutput>)
+      : { record: undefined, stripped: 0 }
+    const history = (n.data.outputHistory ?? []).map((h) => {
+      const r = stripBlobOutputs(h.outputs as Record<string, NodeOutput>)
+      strippedBlobCount += r.stripped
+      return { ...h, outputs: r.record }
+    }).filter((h) => Object.keys(h.outputs).length > 0)
+    strippedBlobCount += outputs.stripped + inputs.stripped
+    const params = { ...(n.data.params ?? {}) }
+    if (isBlobUrl(params.assetUrl)) {
+      params.assetUrl = ''
+      strippedBlobCount += 1
+    }
+    return {
     id: n.id,
     type: n.type,
     position: n.position,
@@ -98,13 +241,21 @@ function serializeGraph() {
     ...(n.style && Object.keys(n.style).length > 0 ? { style: n.style } : {}),
     data: {
       ...n.data,
+      params,
+      outputs: outputs.record,
+      inputs: inputs.record,
+      outputHistory: history.length ? history : undefined,
+      outputHistoryIndex: history.length
+        ? Math.min(n.data.outputHistoryIndex ?? history.length - 1, history.length - 1)
+        : undefined,
       runState: 'idle',
       stage: undefined,
       progress: 0,
       error: undefined,
       durationMs: n.data.durationMs,
     },
-  }))
+    }
+  })
   const cleanEdges = edges.map((e) => {
     const data = stripDimmed(e).data as Record<string, unknown> | undefined
     return {
@@ -119,6 +270,7 @@ function serializeGraph() {
   })
   const viewport = viewportHandlers?.get()
   return {
+    strippedBlobCount,
     nodes: cleanNodes,
     edges: cleanEdges,
     groups: structuredClone(useCanvasStore.getState().groups),
@@ -176,7 +328,19 @@ export async function saveWorkflow(
   const expected = { workflowId: workflow.id, dirtyVersion: store.dirtyVersion }
   store.setSaving(true)
   try {
-    const graph = serializeGraph()
+    const { strippedBlobCount, ...graph } = serializeGraph()
+    if (strippedBlobCount > 0) {
+      const signature = `${workflow.id ?? 'new'}:${strippedBlobCount}:${graph.nodes.map((n) => n.id).join(',')}`
+      if (signature !== lastBlobWarnSignature) {
+        lastBlobWarnSignature = signature
+        store.showToast(
+          'info',
+          `有 ${strippedBlobCount} 处浏览器临时产物（blob，未落库）未写入存档，刷新后失效：请下载产物或重新运行节点落库后再保存`,
+        )
+      }
+    } else {
+      lastBlobWarnSignature = ''
+    }
     // 有节点时捕获画布缩略图（运行中跳过，避免卡顿）
     const thumbnail =
       graph.nodes.length > 0 && !store.running && !options?.skipThumbnail
@@ -245,23 +409,13 @@ export async function openWorkflow(id: string) {
     } catch {
       /* 保留空图 */
     }
-    const nodes = (graph.nodes ?? []).map((n) => ({
-      ...n,
-      selected: false,
-      data: { ...n.data, runState: 'idle' as const, progress: 0 },
-    }))
-    // 存量存档可能混入 dimmed（旧版泄漏），载入时剥离
-    const edges = (graph.edges ?? []).map((e) => stripDimmed({ ...e, selected: false }))
-    store.loadGraph(
-      {
-        nodes,
-        edges,
-        groups: Array.isArray(graph.groups)
-          ? (graph.groups as typeof store.groups)
-          : [],
-      },
-      { id: wf.id, name: wf.name, updatedAt: wf.updatedAt },
-    )
+    // 存量兼容归一化：旧/未知类型保留、补新参数默认值、剥离 dimmed
+    const normalized = normalizeLoadedGraph(graph)
+    store.loadGraph(normalized, {
+      id: wf.id,
+      name: wf.name,
+      updatedAt: wf.updatedAt,
+    })
     restoreViewportAfterLoad(graph.viewport)
     store.setLibraryOpen(false)
     store.showToast('success', `已打开「${wf.name}」`)
@@ -293,7 +447,10 @@ export async function deleteWorkflow(id: string) {
 /** 导出当前工作流为 JSON 文件 */
 export function exportWorkflowJson() {
   const { workflow, showToast } = useCanvasStore.getState()
-  const graph = serializeGraph()
+  const { strippedBlobCount: _stripped, ...graph } = serializeGraph()
+  if (_stripped > 0) {
+    showToast('info', `导出已剔除 ${_stripped} 处浏览器临时产物（blob，未落库），导入后需重新运行生成`)
+  }
   const payload = {
     format: 'ai-canvas-workflow',
     version: 1,
@@ -325,22 +482,7 @@ export function importWorkflowJson(file: File) {
         throw new Error('文件格式不正确：缺少 nodes/edges')
       }
       const name = typeof data.name === 'string' ? `${data.name} (导入)` : '导入的工作流'
-      const nodes = graph.nodes.map((n: Node<CanvasNodeData>) => ({
-        ...n,
-        selected: false,
-        data: { ...n.data, runState: 'idle' as const, progress: 0 },
-      }))
-      const edges = graph.edges.map((e: Edge) => stripDimmed({ ...e, selected: false }))
-      store.loadGraph(
-        {
-          nodes,
-          edges,
-          groups: Array.isArray(graph.groups)
-            ? (graph.groups as typeof store.groups)
-            : [],
-        },
-        { id: null, name },
-      )
+      store.loadGraph(normalizeLoadedGraph(graph), { id: null, name })
       restoreViewportAfterLoad(graph.viewport)
       syncOutputsAfterLoad()
       store.showToast('success', `已导入「${name}」`)
