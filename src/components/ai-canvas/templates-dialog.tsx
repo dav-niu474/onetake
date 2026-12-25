@@ -66,7 +66,7 @@ function buildPreview(tpl: (typeof TEMPLATES)[number]): TemplatePreview {
 
 function MiniCover({ preview, gradient }: { preview: TemplatePreview; gradient: string }) {
   return (
-    <div className={cn('relative h-[120px] overflow-hidden bg-gradient-to-br', gradient)}>
+    <div className={cn('relative h-[120px] shrink-0 overflow-hidden bg-gradient-to-br', gradient)}>
       <div
         className="absolute inset-0 opacity-60"
         style={{ backgroundImage: 'radial-gradient(circle, rgba(255,255,255,0.14) 1px, transparent 1px)', backgroundSize: '14px 14px' }}
@@ -129,8 +129,8 @@ export function TemplatesDialog() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="border-zinc-800 bg-zinc-950 p-0 sm:max-w-4xl">
-        <DialogHeader className="px-6 pt-5">
+      <DialogContent className="flex max-h-[92vh] flex-col gap-4 border-zinc-800 bg-zinc-950 p-0 sm:max-w-4xl">
+        <DialogHeader className="shrink-0 px-6 pt-5">
           <DialogTitle className="flex items-center gap-2 text-zinc-100">
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/15">
               <LayoutTemplate className="h-4 w-4 text-amber-400" />
@@ -142,7 +142,7 @@ export function TemplatesDialog() {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-wrap items-center gap-1.5 px-6">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-6">
           {categories.map((c) => {
             const active = cat === c.key
             return (
@@ -165,7 +165,8 @@ export function TemplatesDialog() {
           })}
         </div>
 
-        <div className="grid max-h-[62vh] grid-cols-1 gap-3.5 overflow-y-auto px-6 pb-6 pt-1 scrollbar-thin sm:grid-cols-2 lg:grid-cols-3">
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-1 scrollbar-thin">
+        <div className="grid grid-cols-1 content-start gap-3.5 [grid-auto-rows:max-content] sm:grid-cols-2 lg:grid-cols-3">
           {visible.map((tpl) => {
             const preview = previews.get(tpl.id)
             if (!preview) return null
@@ -173,7 +174,7 @@ export function TemplatesDialog() {
               <button
                 key={tpl.id}
                 onClick={() => apply(tpl.id)}
-                className="group relative overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/50 text-left transition duration-200 hover:-translate-y-0.5 hover:border-amber-500/50 hover:shadow-[0_16px_40px_-16px_rgba(245,158,11,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
+                className="group relative flex h-[248px] shrink-0 flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/50 text-left transition duration-200 hover:-translate-y-0.5 hover:border-amber-500/50 hover:shadow-[0_16px_40px_-16px_rgba(245,158,11,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
               >
                 <MiniCover preview={preview} gradient={tpl.gradient} />
                 <span className="absolute left-3 top-3 rounded-full border border-white/10 bg-zinc-950/70 px-2 py-0.5 text-[9px] font-medium text-amber-200 backdrop-blur">
@@ -184,7 +185,7 @@ export function TemplatesDialog() {
                   {preview.total} 节点
                 </span>
 
-                <div className="p-4">
+                <div className="min-h-0 flex-1 p-4">
                   <div className="flex items-center gap-2">
                     <h3 className="truncate text-[13px] font-semibold text-zinc-100">{tpl.name}</h3>
                     <span className="shrink-0 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-px text-[9px] text-zinc-500">
@@ -209,13 +210,14 @@ export function TemplatesDialog() {
                   </div>
                 </div>
 
-                <span className="pointer-events-none absolute bottom-3 right-3 flex translate-y-1 items-center gap-1 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 px-2.5 py-1 text-[10px] font-semibold text-zinc-950 opacity-0 shadow-lg transition duration-200 group-hover:translate-y-0 group-hover:opacity-100">
+                <span className="pointer-events-none absolute right-3 top-[86px] flex translate-y-1 items-center gap-1 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 px-2.5 py-1 text-[10px] font-semibold text-zinc-950 opacity-0 shadow-lg transition duration-200 group-hover:translate-y-0 group-hover:opacity-100">
                   使用模板
                   <ArrowRight className="h-3 w-3" />
                 </span>
               </button>
             )
           })}
+        </div>
         </div>
       </DialogContent>
     </Dialog>
