@@ -8,8 +8,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Search } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { CATEGORY_META, DATA_KIND_META, type DataKind, type NodeSpec } from '@/lib/ai-canvas/types'
+import { type DataKind, type NodeSpec } from '@/lib/ai-canvas/types'
 import { getAccent } from './nodes/accents'
+import { SpecBadge, SpecIcon, categoryLabel, isHiddenSpec, kindMeta, specBadge } from './nodes/node-ui'
 
 export interface PickerItem {
   spec: NodeSpec
@@ -41,10 +42,11 @@ export function NodePicker({ screen, title, items, onPick, onClose }: NodePicker
   }, [])
 
   const filtered = useMemo(() => {
+    const visible = items.filter(({ spec }) => !isHiddenSpec(spec))
     const q = query.trim().toLowerCase()
-    if (!q) return items
-    return items.filter(({ spec }) => {
-      const hay = `${spec.name} ${spec.type} ${spec.description} ${CATEGORY_META[spec.category]?.label ?? ''}`.toLowerCase()
+    if (!q) return visible
+    return visible.filter(({ spec }) => {
+      const hay = `${spec.name} ${spec.type} ${spec.description} ${categoryLabel(spec)} ${specBadge(spec) ?? ''}`.toLowerCase()
       return q.split(/\s+/).every((part) => hay.includes(part))
     })
   }, [items, query])
@@ -114,7 +116,7 @@ export function NodePicker({ screen, title, items, onPick, onClose }: NodePicker
           )}
           {filtered.map((item, idx) => {
             const accent = getAccent(item.spec.accent)
-            const kindMeta = item.portKind ? DATA_KIND_META[item.portKind] : null
+            const portMeta = item.portKind ? kindMeta(item.portKind) : null
             return (
               <button
                 key={`${item.spec.type}-${item.portLabel ?? ''}`}
@@ -126,16 +128,19 @@ export function NodePicker({ screen, title, items, onPick, onClose }: NodePicker
                   idx === active ? 'bg-zinc-800' : 'hover:bg-zinc-800/60',
                 )}
               >
-                <span className={cn('h-2 w-2 shrink-0 rounded-full', accent.solid)} />
+                <span className={cn('flex h-6 w-6 shrink-0 items-center justify-center rounded-md', accent.chipBg, accent.text)}>
+                  <SpecIcon spec={item.spec} className="h-3.5 w-3.5" />
+                </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1.5">
                     <span className="text-[12px] font-medium text-zinc-100">{item.spec.name}</span>
                     <span className="text-[9px] text-zinc-600">
-                      {CATEGORY_META[item.spec.category]?.label}
+                      {categoryLabel(item.spec)}
                     </span>
-                    {kindMeta && (
-                      <span className={cn('flex items-center gap-1 text-[9px]', kindMeta.color)}>
-                        <span className={cn('h-1.5 w-1.5 rounded-full', kindMeta.dot)} />
+                    <SpecBadge spec={item.spec} />
+                    {portMeta && (
+                      <span className={cn('flex items-center gap-1 text-[9px]', portMeta.color)}>
+                        <span className={cn('h-1.5 w-1.5 rounded-full', portMeta.dot)} />
                         {item.portLabel}
                       </span>
                     )}

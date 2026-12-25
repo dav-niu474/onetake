@@ -56,6 +56,7 @@ import {
   createNodeData,
   isConnectionValid,
   NODE_SPECS,
+  estimateSpecHeight,
   NODE_TYPE_LIST,
   GROUP_COLORS,
   getGroupColor,
@@ -63,6 +64,7 @@ import {
   type DataKind,
 } from '@/lib/ai-canvas/types'
 import { useCanvasStore } from '@/lib/ai-canvas/store'
+import { findFreePosition, layoutPositions, type Rect } from '@/lib/ai-canvas/placement'
 import { runNode, runWorkflow, runGroup, runSelected } from '@/lib/ai-canvas/executor'
 import {
   saveWorkflow,
@@ -75,6 +77,7 @@ import { CanvasSearch } from './canvas-search'
 import { AgentPanel } from './agent-panel'
 import { getAccent } from './nodes/accents'
 import { GraphNode } from './nodes/graph-node'
+import { SpecBadge, kindMeta, portHidden, portMultiple, visibleSpecs } from './nodes/node-ui'
 import { CanvasEdge } from './canvas-edge'
 import { TopBar } from './topbar'
 import { Palette } from './palette'
@@ -200,7 +203,7 @@ function StatusBar({
         <span className="hidden sm:inline">适应视图</span>
       </button>
       <button
-        onClick={() => autoLayout()}
+        onClick={() => autoLayout(fitView)}
         className="flex items-center gap-1 rounded px-1.5 py-0.5 transition hover:bg-zinc-800 hover:text-zinc-300"
         title="自动整理布局"
       >
@@ -212,33 +215,32 @@ function StatusBar({
   )
 }
 
-/** 自动分层布局（布局前 commit，整批移动可一次撤销） */
-function autoLayout() {
+/** 节点估算尺寸：实测优先，其次用户缩放/ spec，高节点按 380 预留避免底部截断 */
+function estimateNodeSize(n: { type?: string; measured?: { width?: number; height?: number }; data: CanvasNodeData }) {
+  const spec = NODE_SPECS[n.type ?? '']
+  return {
+    width: n.measured?.width ?? n.data.width ?? spec?.width ?? 300,
+    // 实测与结构估算取大：新节点未测/参数区展开时低估高度正是异类节点重叠根源；折叠态只留标题行
+    height: n.data.collapsed ? 52 : Math.max(n.measured?.height ?? 0, n.data.height ?? 0, estimateSpecHeight(spec)),
+  }
+}
+
+/** 自动分层布局：横向分层按实际宽高排布，完成后自动适应视图（不再落到视口外不可见） */
+function autoLayout(fitView?: (opts?: object) => Promise<boolean>) {
   const { nodes, edges } = useCanvasStore.getState()
   if (nodes.length === 0) return
   useCanvasStore.getState().commit()
-  const depth: Record<string, number> = {}
-  nodes.forEach((n) => (depth[n.id] = 0))
-  for (let i = 0; i < nodes.length; i++) {
-    edges.forEach((e) => {
-      depth[e.target] = Math.max(depth[e.target] ?? 0, (depth[e.source] ?? 0) + 1)
-    })
-  }
-  const layers = new Map<number, string[]>()
-  nodes.forEach((n) => {
-    const d = depth[n.id] ?? 0
-    layers.set(d, [...(layers.get(d) ?? []), n.id])
-  })
-  const pos: Record<string, { x: number; y: number }> = {}
-  layers.forEach((ids, d) => {
-    ids.forEach((id, i) => {
-      pos[id] = { x: d * 400, y: i * 280 + 60 }
-    })
-  })
+  const pos = layoutPositions(
+    nodes.map((n) => ({ id: n.id, ...estimateNodeSize(n) })),
+    edges,
+  )
   useCanvasStore.setState({
     nodes: nodes.map((n) => ({ ...n, position: pos[n.id] ?? n.position })),
     dirty: true,
   })
+  if (fitView) {
+    requestAnimationFrame(() => void fitView({ duration: 400, padding: 0.08, maxZoom: 1 }))
+  }
 }
 
 /* ---------------- 无限画布手势层（A）辅助 ---------------- */
@@ -478,7 +480,28 @@ function CanvasInner() {
 
   const addNodeAt = useCallback(
     (type: string, flow: { x: number; y: number }) => {
-      const id = addNode(type, flow)
+      /* 落点治理：钳制进当前视口（高节点底部不截断）+ 与已有节点错位避让（连续同点添加不重叠） */
+      const spec = NODE_SPECS[type]
+      const size = {
+        width: spec?.width ?? 300,
+        height: estimateSpecHeight(spec),
+      }
+      const rect = wrapper.current?.getBoundingClientRect()
+      const vp = getViewport()
+      const bounds: Rect | undefined = rect
+        ? {
+            x: -vp.x / vp.zoom,
+            y: -vp.y / vp.zoom,
+            width: rect.width / vp.zoom,
+            height: rect.height / vp.zoom,
+          }
+        : undefined
+      const blockers: Rect[] = useCanvasStore
+        .getState()
+        .nodes.filter((n) => n.type !== 'section' && !n.hidden)
+        .map((n) => ({ ...n.position, ...estimateNodeSize(n) }))
+      const placed = findFreePosition(flow, size, blockers, bounds)
+      const id = addNode(type, placed)
       if (id) {
         useCanvasStore.getState().onNodesChange(
           useCanvasStore
@@ -491,10 +514,23 @@ function CanvasInner() {
         )
         // 落点在分组框内则自动加入该分组
         useCanvasStore.getState().syncGroupMemberships([id])
+        // 避让后仍在视口外时平移跟随，确保新节点可见
+        if (
+          bounds &&
+          (placed.x < bounds.x ||
+            placed.y < bounds.y ||
+            placed.x + size.width > bounds.x + bounds.width ||
+            placed.y + size.height > bounds.y + bounds.height)
+        ) {
+          void setCenter(placed.x + size.width / 2, placed.y + size.height / 2, {
+            zoom: getZoom(),
+            duration: 300,
+          })
+        }
       }
       return id
     },
-    [addNode],
+    [addNode, getViewport, getZoom, setCenter],
   )
 
   const openAddPicker = useCallback(
@@ -504,7 +540,7 @@ function CanvasInner() {
         screen,
         flow: screenToFlowPosition(screen),
         title: '添加节点',
-        items: NODE_TYPE_LIST.map((spec) => ({ spec })),
+        items: visibleSpecs(NODE_TYPE_LIST).map((spec) => ({ spec })),
       })
     },
     [screenToFlowPosition],
@@ -514,20 +550,29 @@ function CanvasInner() {
   const createMediaNode = useCallback(
     (kind: MediaKind, url: string, name: string, flow: { x: number; y: number }) => {
       const store = useCanvasStore.getState()
+      /* 新体系：拖入/粘贴统一建素材节点（source=upload）；注册表未就绪时回退旧节点 */
+      if (NODE_SPECS.material) {
+        const id = addNodeAt('material', flow)
+        if (!id) return
+        store.updateNodeData(id, {
+          label: name || '素材',
+          params: { source: 'upload', assetKind: kind, assetUrl: url, assetName: name },
+        })
+        store.setNodeOutput(id, kind, { kind, url, meta: { source: 'upload' } })
+        store.setNodeRunState(id, 'success', { stage: '素材就绪', progress: 100 })
+        store.syncGroupMemberships([id])
+        return
+      }
       if (kind === 'image') {
-        const id = store.addNode('imageUpload', flow)
+        const id = addNodeAt('imageUpload', flow)
         if (!id) return
         store.updateNodeData(id, { label: name || '图片上传' })
-        store.setNodeOutput(id, 'image', {
-          kind: 'image',
-          url,
-          meta: { source: 'upload' },
-        })
+        store.setNodeOutput(id, 'image', { kind: 'image', url, meta: { source: 'upload' } })
         store.setNodeRunState(id, 'success', { stage: '上传就绪', progress: 100 })
         store.syncGroupMemberships([id])
         return
       }
-      const id = store.addNode('asset', flow)
+      const id = addNodeAt('asset', flow)
       if (!id) return
       store.updateNodeParam(id, 'assetKind', kind)
       store.updateNodeParam(id, 'assetUrl', url)
@@ -543,12 +588,12 @@ function CanvasInner() {
   const createPromptNode = useCallback(
     (text: string, flow: { x: number; y: number }) => {
       const store = useCanvasStore.getState()
-      const id = store.addNode('prompt', flow)
+      const id = addNodeAt('prompt', flow)
       if (!id) return
       store.updateNodeParam(id, 'text', text)
       store.syncGroupMemberships([id])
     },
-    [],
+    [addNodeAt],
   )
 
   const handleFiles = useCallback(
@@ -622,11 +667,9 @@ function CanvasInner() {
       }
       const type = e.dataTransfer.getData('application/ai-node')
       if (!type || !NODE_SPECS[type]) return
-      const id = addNode(type, position)
-      // 落点在分组框内则自动加入该分组（与节点拖拽成员同步同一套几何逻辑）
-      if (id) useCanvasStore.getState().syncGroupMemberships([id])
+      addNodeAt(type, position)
     },
-    [screenToFlowPosition, addNode, handleFiles],
+    [screenToFlowPosition, addNodeAt, handleFiles],
   )
 
   /* ---------- 面板点击添加（画布中央） ---------- */
@@ -638,34 +681,82 @@ function CanvasInner() {
       const cx = rect ? rect.left + rect.width / 2 : window.innerWidth / 2
       const cy = rect ? rect.top + rect.height / 2 : window.innerHeight / 2
       const position = screenToFlowPosition({ x: cx, y: cy })
-      position.x += (Math.random() - 0.5) * 80
-      position.y += (Math.random() - 0.5) * 60
-      const id = addNode(type, position)
-      // 画布中央若落在某个分组框内，同样自动入组
-      if (id) useCanvasStore.getState().syncGroupMemberships([id])
+      addNodeAt(type, position)
     }
     window.addEventListener('ai-canvas:add-node', handler)
     return () => window.removeEventListener('ai-canvas:add-node', handler)
-  }, [screenToFlowPosition, addNode])
+  }, [screenToFlowPosition, addNodeAt])
 
-  /* ---------- 素材库：一键插入素材引用节点 ---------- */
+  /* ---------- 素材库：插入素材节点 / 填入指定素材节点 ---------- */
+  const pendingAssetTarget = useRef<string | null>(null)
+  useEffect(() => {
+    const onPickFor = (e: Event) => {
+      pendingAssetTarget.current = (e as CustomEvent<string>).detail || null
+    }
+    window.addEventListener('ai-canvas:pick-asset-for', onPickFor)
+    /* 素材库关闭且未插入时清掉待填目标，避免之后误填 */
+    const unsub = useCanvasStore.subscribe((st, prev) => {
+      if (prev?.assetsOpen && !st.assetsOpen) {
+        window.setTimeout(() => { pendingAssetTarget.current = null }, 300)
+      }
+    })
+    return () => {
+      window.removeEventListener('ai-canvas:pick-asset-for', onPickFor)
+      unsub()
+    }
+  }, [])
+
   useEffect(() => {
     const handler = (e: Event) => {
       const d = (e as CustomEvent<{ kind: string; url: string; name: string }>).detail
-      if (!d?.url || !NODE_SPECS.asset) return
+      if (!d?.url || (!NODE_SPECS.material && !NODE_SPECS.asset)) return
+      const store0 = useCanvasStore.getState()
+      const targetId = pendingAssetTarget.current
+      pendingAssetTarget.current = null
+      const target = targetId ? store0.nodes.find((n) => n.id === targetId) : undefined
+      if (target && target.type === 'material') {
+        // M6：填入不同类型素材前校验出边
+        const conflict = store0.edges.filter(
+          (e) => e.source === target.id && (e.sourceHandle ?? '') !== d.kind,
+        )
+        if (conflict.length > 0 && String(target.data.params?.assetKind ?? 'image') !== d.kind) {
+          store0.showToast(
+            'error',
+            `该素材节点已有 ${conflict.length} 条连线从旧类型端口连出，换成新类型会使连线失效：请先断开这些连线`,
+          )
+          return
+        }
+        store0.updateNodeData(target.id, {
+          label: d.name || target.data.label,
+          params: {
+            ...target.data.params,
+            source: 'library',
+            assetKind: d.kind,
+            assetUrl: d.url,
+            assetName: d.name,
+          },
+          outputs: { [d.kind]: { kind: d.kind as MediaKind, url: d.url, meta: { source: 'asset-library' } } },
+          runState: 'success',
+          stage: '素材就绪',
+          progress: 100,
+          error: undefined,
+        })
+        store0.showToast('success', `已填入素材「${d.name}」`)
+        return
+      }
       const rect = wrapper.current?.getBoundingClientRect()
       const cx = rect ? rect.left + rect.width / 2 : window.innerWidth / 2
       const cy = rect ? rect.top + rect.height / 2 : window.innerHeight / 2
       const position = screenToFlowPosition({ x: cx, y: cy })
-      position.x += (Math.random() - 0.5) * 100
-      position.y += (Math.random() - 0.5) * 80
       const store = useCanvasStore.getState()
-      const id = store.addNode('asset', position)
+      const useMaterial = !!NODE_SPECS.material
+      const id = addNodeAt(useMaterial ? 'material' : 'asset', position)
       if (!id) return
+      if (useMaterial) store.updateNodeParam(id, 'source', 'library')
       store.updateNodeParam(id, 'assetKind', d.kind)
       store.updateNodeParam(id, 'assetUrl', d.url)
       store.updateNodeParam(id, 'assetName', d.name)
-      store.updateNodeData(id, { label: d.name || '素材引用' })
+      store.updateNodeData(id, { label: d.name || (useMaterial ? '素材' : '素材引用') })
       store.setNodeOutput(id, d.kind, {
         kind: d.kind as 'image' | 'video' | 'audio',
         url: d.url,
@@ -676,7 +767,7 @@ function CanvasInner() {
     }
     window.addEventListener('ai-canvas:insert-asset', handler)
     return () => window.removeEventListener('ai-canvas:insert-asset', handler)
-  }, [screenToFlowPosition])
+  }, [screenToFlowPosition, addNodeAt])
 
   /* ---------- 首次进入：自动载入最近作品 ---------- */
   useEffect(() => {
@@ -876,7 +967,7 @@ function CanvasInner() {
           addNodeAt('textToVideo', flowAtCursor())
           break
         case 'u':
-          addNodeAt('imageUpload', flowAtCursor())
+          addNodeAt(NODE_SPECS.material ? 'material' : 'imageUpload', flowAtCursor())
           break
         case 'f':
           void fitView({ duration: 400, padding: 0.15 })
@@ -1123,16 +1214,20 @@ function CanvasInner() {
       if (!port) return
       const kind = port.kind
       // 按数据类型过滤：输出口拖出→能接该类型的输入节点；输入口拖出→能产该类型的输出节点
-      const items: PickerItem[] = NODE_TYPE_LIST.flatMap((spec) => {
+      const items: PickerItem[] = visibleSpecs(NODE_TYPE_LIST).flatMap((spec) => {
         if (handleType === 'source') {
-          const inp = spec.inputs.find((i) => i.kind === kind)
+          const inp =
+            spec.inputs.find((i) => i.kind === kind && !portHidden(i)) ??
+            spec.inputs.find((i) => i.kind === kind)
           return inp ? [{ spec, portLabel: inp.label, portKind: kind }] : []
         }
-        const out = spec.outputs.find((o) => o.kind === kind)
+        const out =
+          spec.outputs.find((o) => o.kind === kind && !portHidden(o)) ??
+          spec.outputs.find((o) => o.kind === kind)
         return out ? [{ spec, portLabel: out.label, portKind: kind }] : []
       })
       if (items.length === 0) {
-        showToast('info', `没有可连接的${kind === 'text' ? '文本' : ''}节点`)
+        showToast('info', `没有可连接的${kindMeta(kind).label}节点`)
         return
       }
       const point =
@@ -1174,8 +1269,11 @@ function CanvasInner() {
           ? { x: current.flow.x, y: current.flow.y - 40 }
           : { x: current.flow.x - width, y: current.flow.y - 40 }
       const data = createNodeData(item.spec.type)
-      // 素材引用反向建上游时激活与目标类型匹配的输出端口
-      if (item.spec.type === 'asset') data.params.assetKind = kind
+      // 素材/素材引用反向建上游时激活与目标类型匹配的输出端口
+      if (item.spec.type === 'asset' || item.spec.type === 'material') {
+        data.params.assetKind = kind
+        if (item.spec.type === 'material') data.params.source = 'library'
+      }
       const newId = makeLocalNodeId()
       const newNode: Node<CanvasNodeData> = {
         id: newId,
@@ -1186,11 +1284,13 @@ function CanvasInner() {
       }
       const targetPort =
         handleType === 'source'
-          ? item.spec.inputs.find((i) => i.kind === kind)
+          ? item.spec.inputs.find((i) => i.kind === kind && !portHidden(i)) ??
+            item.spec.inputs.find((i) => i.kind === kind)
           : null
       const sourcePort =
         handleType === 'target'
-          ? item.spec.outputs.find((o) => o.kind === kind)
+          ? item.spec.outputs.find((o) => o.kind === kind && !portHidden(o)) ??
+            item.spec.outputs.find((o) => o.kind === kind)
           : null
       const conn: Connection =
         handleType === 'source'
@@ -1233,10 +1333,12 @@ function CanvasInner() {
           ...s.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)),
           newNode,
         ],
-        // 同一目标输入端口仅保留一条连线（与 store.onConnect 同规则）
+        // 同一目标输入端口仅保留一条连线；multiple 端口多线汇入不替换（与 store 规则一致）
         edges: [
           ...s.edges.filter(
-            (e) => !(e.target === conn.target && e.targetHandle === conn.targetHandle),
+            (e) =>
+              (targetPort && portMultiple(targetPort)) ||
+              !(e.target === conn.target && e.targetHandle === conn.targetHandle),
           ),
           newEdge,
         ],
@@ -1264,6 +1366,10 @@ function CanvasInner() {
         showToast('error', '端口类型不匹配，无法重连')
         return
       }
+      const tgtPort = NODE_SPECS[tgt.type ?? '']?.inputs.find(
+        (i) => i.id === newConnection.targetHandle,
+      )
+      const tgtMultiple = !!tgtPort && portMultiple(tgtPort)
       store.commit()
       // oldEdge 可能来自 displayEdges、带链路高亮注入的瞬态 data.dimmed，
       // 重连落 store 前剥离，避免发暗状态被持久化/长期残留
@@ -1274,10 +1380,11 @@ function CanvasInner() {
           ...s.edges.filter(
             (e) =>
               e.id !== oldEdge.id &&
-              !(
-                e.target === newConnection.target &&
-                e.targetHandle === newConnection.targetHandle
-              ),
+              (tgtMultiple ||
+                !(
+                  e.target === newConnection.target &&
+                  e.targetHandle === newConnection.targetHandle
+                )),
           ),
           {
             ...oldEdge,
@@ -1326,7 +1433,7 @@ function CanvasInner() {
   )
 
   return (
-    <div className="dark flex h-screen w-screen flex-col overflow-hidden bg-zinc-950 text-zinc-100">
+    <div className="dark flex h-dvh w-screen flex-col overflow-hidden bg-zinc-950 text-zinc-100">
       <TopBar />
       <div className="relative flex min-h-0 flex-1">
         <Palette />
@@ -1535,7 +1642,7 @@ function CanvasInner() {
                 </span>
                 <h3 className="text-[15px] font-semibold text-zinc-100">开始你的 AI 视频创作</h3>
                 <p className="text-[11px] leading-relaxed text-zinc-500">
-                  从左侧节点库拖入「提示词」「文生视频」等节点，
+                  从左侧节点库拖入「文本」「素材」「文生视频」等节点，
                   <br />
                   连线编排工作流，一键运行生成
                 </p>
@@ -1599,7 +1706,7 @@ function CanvasInner() {
                     添加节点
                   </p>
                   <div className="max-h-72 overflow-y-auto scrollbar-thin">
-                    {NODE_TYPE_LIST.map((s) => {
+                    {visibleSpecs(NODE_TYPE_LIST).map((s) => {
                       const accent = getAccent(s.accent)
                       return (
                         <MenuItem
@@ -1607,9 +1714,14 @@ function CanvasInner() {
                           icon={
                             <span className={cn('h-2 w-2 rounded-full', accent.solid)} />
                           }
-                          label={s.name}
+                          label={
+                            <span className="flex items-center gap-1.5">
+                              {s.name}
+                              <SpecBadge spec={s} />
+                            </span>
+                          }
                           onClick={() => {
-                            addNode(s.type, menu.flow)
+                            addNodeAt(s.type, menu.flow)
                             closeMenu()
                           }}
                         />
@@ -1658,7 +1770,7 @@ function MenuItem({
   danger,
 }: {
   icon: React.ReactNode
-  label: string
+  label: React.ReactNode
   onClick: () => void
   danger?: boolean
 }) {

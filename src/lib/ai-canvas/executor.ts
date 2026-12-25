@@ -10,6 +10,11 @@ import {
   type NodeOutput,
 } from './types'
 import type { Node } from '@xyflow/react'
+import {
+  BROWSER_MEDIA_NODE_TYPES,
+  runBrowserMediaNode,
+} from './browser-media'
+import { connectedEmptyOptionalPorts, isBlobUrl } from './execution-guards'
 
 const POLL_INTERVAL = 1200
 
@@ -18,25 +23,83 @@ export function isAnnotationNode(type: string | undefined): boolean {
   return type === 'note' || type === 'section'
 }
 
+/** 展开多条目输出（items 优先，否则单项） */
+function flattenItems(out: NodeOutput): NodeOutput[] {
+  return out.items?.length ? out.items : [out]
+}
+
+/**
+ * 收集某节点的全部上游输入：
+ * - multiple 端口（refs 等）多线汇入：全部条目展平为 items，首项为代表；
+ *   代表项 meta 合并上游 meta（如锚点 description 随 refs 透传下游）
+ * - 普通端口多线时后连覆盖（与旧行为一致）
+ */
+function collectPortInputs(
+  nodeId: string,
+  visited: Set<string> = new Set(),
+): Record<string, NodeOutput> {
+  const { nodes, edges } = useCanvasStore.getState()
+  const node = nodes.find((n) => n.id === nodeId)
+  const inputs: Record<string, NodeOutput> = {}
+  if (!node) return inputs
+  const spec = NODE_SPECS[node.type ?? '']
+  const multiplePorts = new Set(
+    (spec?.inputs ?? [])
+      .filter((i) => i.multiple || i.id === 'refs')
+      .map((i) => i.id),
+  )
+  const grouped = new Map<string, NodeOutput[]>()
+  for (const e of edges.filter((x) => x.target === nodeId)) {
+    const src = nodes.find((n) => n.id === e.source)
+    if (!src) continue
+    const out = getNodeOutputs(src, visited)[e.sourceHandle ?? '']
+    if (!out) continue
+    const handle = e.targetHandle ?? ''
+    if (!grouped.has(handle)) grouped.set(handle, [])
+    grouped.get(handle)!.push(out)
+  }
+  for (const [handle, outs] of grouped) {
+    if (multiplePorts.has(handle)) {
+      const items = outs.flatMap(flattenItems).filter((i) => i.url || i.text)
+      if (items.length === 0) continue
+      // 锚点等上游的 meta（description/anchorName）合并到代表项，下游可引用
+      const upstreamMeta = Object.assign({}, ...outs.map((o) => o.meta ?? {}))
+      inputs[handle] = {
+        ...items[0],
+        items,
+        meta: { ...(items[0].meta ?? {}), ...upstreamMeta, count: items.length },
+      }
+    } else {
+      inputs[handle] = outs[outs.length - 1]
+    }
+  }
+  return inputs
+}
+
 function getNodeOutputs(
   node: Node<CanvasNodeData>,
   visited: Set<string> = new Set(),
 ): Record<string, NodeOutput> {
+  if (visited.has(node.id)) return {} // 环路保护
+  visited.add(node.id)
+  try {
+    return computeNodeOutputs(node, visited)
+  } finally {
+    visited.delete(node.id)
+  }
+}
+
+function computeNodeOutputs(
+  node: Node<CanvasNodeData>,
+  visited: Set<string>,
+): Record<string, NodeOutput> {
   // bypass：跳过本节点生成，上游输出直通下游同 kind 端口
   // （优先同名端口，其次同 kind 的首个输入；无上游输入的输出端口不产生数据，
-  //   不回退本节点旧输出，避免下游误用过期结果；链式 bypass 递归解析，visited 防环）
-  if (node.data.bypass && !visited.has(node.id)) {
-    visited.add(node.id)
+  //   不回退本节点旧输出，避免下游误用过期结果；链式 bypass 递归解析）
+  if (node.data.bypass) {
     const spec = NODE_SPECS[node.type ?? '']
     if (!spec || spec.outputs.length === 0) return {}
-    const { nodes, edges } = useCanvasStore.getState()
-    const inputs: Record<string, NodeOutput> = {}
-    for (const e of edges.filter((x) => x.target === node.id)) {
-      const src = nodes.find((n) => n.id === e.source)
-      if (!src) continue
-      const out = getNodeOutputs(src, visited)[e.sourceHandle ?? '']
-      if (out) inputs[e.targetHandle ?? ''] = out
-    }
+    const inputs = collectPortInputs(node.id, visited)
     const outs: Record<string, NodeOutput> = {}
     for (const outPort of spec.outputs) {
       const sameId = spec.inputs.find((i) => i.id === outPort.id && i.kind === outPort.kind)
@@ -47,9 +110,9 @@ function getNodeOutputs(
     return outs
   }
   const outs: Record<string, NodeOutput> = { ...node.data.outputs }
-  // 素材引用节点的输出由参数实时派生（assetUrl 为准）：
+  // 素材引用/素材节点的输出由参数实时派生（assetUrl 为准）：
   // Agent 新建/改参只写 params 时下游也能拿到素材，不依赖 outputs 是否同步写过
-  if (node.type === 'asset') {
+  if (node.type === 'asset' || node.type === 'material') {
     const kind = String(node.data.params?.assetKind ?? 'image')
     const url = node.data.params?.assetUrl
     if (
@@ -57,7 +120,16 @@ function getNodeOutputs(
       typeof url === 'string' &&
       url.trim()
     ) {
-      outs[kind] = { kind, url, meta: { source: 'asset' } }
+      outs[kind] = {
+        kind,
+        url,
+        meta: {
+          source: node.type === 'material' ? String(node.data.params?.source ?? 'upload') : 'asset',
+          ...(node.data.params?.assetName
+            ? { name: String(node.data.params.assetName) }
+            : {}),
+        },
+      }
     }
   }
   // 提示词节点的输出由参数实时派生
@@ -65,53 +137,96 @@ function getNodeOutputs(
     const text = String(node.data.params?.text ?? '').trim()
     if (text) outs.text = { kind: 'text', text }
   }
+  // 锚点节点：refs 汇入实时派生 items（未运行/改参后下游也能引用，含一致性描述）
+  if (node.type === 'anchor') {
+    const refs = collectPortInputs(node.id, visited).refs
+    if (refs?.items?.length) {
+      outs.image = {
+        kind: 'image',
+        url: refs.items[0].url,
+        items: refs.items,
+        meta: {
+          anchorName: String(node.data.params?.anchorName ?? '') || '锚点',
+          ...(String(node.data.params?.description ?? '').trim()
+            ? { description: String(node.data.params.description).trim() }
+            : {}),
+          count: refs.items.length,
+        },
+      }
+    }
+  }
+  // 导出节点：同名端口直通派生（运行前下游预览也能拿到数据；不转码）
+  if (node.type === 'export') {
+    const inputs = collectPortInputs(node.id, visited)
+    for (const port of ['image', 'video', 'audio', 'subtitle'] as const) {
+      if (inputs[port] && (inputs[port].url || inputs[port].text)) {
+        outs[port] = { ...inputs[port], kind: port }
+      }
+    }
+  }
   return outs
 }
 
-/** 解析某节点的全部上游输入 */
+/** 解析某节点的全部上游输入（multiple 端口收集为 items） */
 function resolveInputs(
   nodeId: string,
 ): { inputs: Record<string, NodeOutput>; missingRequired: string[] } {
-  const { nodes, edges } = useCanvasStore.getState()
+  const { nodes } = useCanvasStore.getState()
   const node = nodes.find((n) => n.id === nodeId)
-  const inputs: Record<string, NodeOutput> = {}
   const missingRequired: string[] = []
-  if (!node) return { inputs, missingRequired }
-  const spec = NODE_SPECS[node.type]
-  if (!spec) return { inputs, missingRequired }
-
-  for (const e of edges.filter((x) => x.target === nodeId)) {
-    const src = nodes.find((n) => n.id === e.source)
-    if (!src) continue
-    const out = getNodeOutputs(src)[e.sourceHandle ?? '']
-    if (out) inputs[e.targetHandle ?? ''] = out
-  }
+  if (!node) return { inputs: {}, missingRequired }
+  const spec = NODE_SPECS[node.type ?? '']
+  if (!spec) return { inputs: {}, missingRequired }
+  const inputs = collectPortInputs(nodeId)
   for (const inp of spec.inputs) {
-    if (inp.required && !inputs[inp.id]) missingRequired.push(inp.label)
+    if (!inp.required) continue
+    const got = inputs[inp.id]
+    const ok = inp.multiple
+      ? !!got?.items?.length
+      : !!(got && (got.url || got.text))
+    if (!ok) missingRequired.push(inp.label)
+  }
+  // H3：已连接的可选端口（refs/尾帧/配乐/字幕/concat 段等）无数据时
+  // 运行前明示报错，不静默忽略用户显式连接的输入
+  const { edges } = useCanvasStore.getState()
+  const connectedHandles = edges
+    .filter((e) => e.target === nodeId)
+    .map((e) => e.targetHandle ?? '')
+  const emptyOptional = connectedEmptyOptionalPorts(
+    node.type ?? '',
+    node.data.params ?? {},
+    connectedHandles,
+    inputs,
+  )
+  for (const label of emptyOptional) {
+    missingRequired.push(`${label}（已连接但上游无数据，请先运行上游或断开该连线）`)
   }
   return { inputs, missingRequired }
 }
 
 /** 将某节点的输出传播给下游节点（供预览节点实时展示；候选选优切换后亦调用） */
 export function propagateOutputs(nodeId: string) {
-  const { nodes, edges, updateNodeData } = useCanvasStore.getState()
-  const src = nodes.find((n) => n.id === nodeId)
-  if (!src) return
-  const outs = getNodeOutputs(src)
-  edges
-    .filter((e) => e.source === nodeId)
-    .forEach((e) => {
-      const out = outs[e.sourceHandle ?? '']
-      if (!out) return
-      // 静默更新：输出传播属于状态恢复 / 运行同步，不标记用户编辑（避免误触自动保存）
-      updateNodeData(
-        e.target,
-        (d) => ({
-          inputs: { ...(d.inputs ?? {}), [e.targetHandle ?? '']: out },
-        }),
-        { dirty: false },
-      )
-    })
+  const { edges, updateNodeData } = useCanvasStore.getState()
+  // multiple 端口需按全部入边重算 items，故以目标节点为单位重收集
+  const targets = new Map<string, Set<string>>()
+  for (const e of edges.filter((x) => x.source === nodeId)) {
+    if (!targets.has(e.target)) targets.set(e.target, new Set())
+    targets.get(e.target)!.add(e.targetHandle ?? '')
+  }
+  for (const [targetId, handles] of targets) {
+    const collected = collectPortInputs(targetId)
+    const patch: Record<string, NodeOutput> = {}
+    for (const handle of handles) {
+      if (collected[handle]) patch[handle] = collected[handle]
+    }
+    if (Object.keys(patch).length === 0) continue
+    // 静默更新：输出传播属于状态恢复 / 运行同步，不标记用户编辑（避免误触自动保存）
+    updateNodeData(
+      targetId,
+      (d) => ({ inputs: { ...(d.inputs ?? {}), ...patch } }),
+      { dirty: false },
+    )
+  }
 }
 
 /** 轮询单个执行任务直至完成（网络抖动自动重试） */
@@ -152,6 +267,10 @@ async function pollExecution(execId: string, nodeId: string): Promise<Record<str
 /** 应用执行结果到节点并传播给下游 */
 function applyOutputs(nodeId: string, outputs: Record<string, NodeOutput>, durationMs?: number) {
   const { setNodeOutput, setNodeRunState } = useCanvasStore.getState()
+  // H4：blob 临时产物明示未落库（保存时会被剥离，刷新失效）
+  if (Object.values(outputs).some((o) => o && (isBlobUrl(o.url) || o.items?.some((i) => isBlobUrl(i.url))))) {
+    useCanvasStore.getState().showToast('info', '产物为浏览器临时地址（未落库），保存时不会写入存档，刷新后失效，请及时下载或重新运行落库')
+  }
   Object.entries(outputs).forEach(([handleId, out]) => {
     if (out) setNodeOutput(nodeId, handleId, out)
   })
@@ -189,10 +308,8 @@ export function syncOutputsAfterLoad() {
       }
       return
     }
-    const hasOutputs = Object.keys(n.data.outputs ?? {}).length > 0
-    const promptReady =
-      n.type === 'prompt' && String(n.data.params?.text ?? '').trim().length > 0
-    if (hasOutputs || promptReady) {
+    const hasOutputs = Object.keys(getNodeOutputs(n)).length > 0
+    if (hasOutputs) {
       setNodeRunState(n.id, 'success', { stage: '数据就绪', progress: 100 })
     }
   })
@@ -318,7 +435,7 @@ export async function runNode(nodeId: string): Promise<boolean> {
   const { nodes, setNodeRunState, setNodeOutput, updateNodeData, workflow } = store
   const node = nodes.find((n) => n.id === nodeId)
   if (!node) return false
-  const spec = NODE_SPECS[node.type]
+  const spec = NODE_SPECS[node.type ?? '']
   if (!spec?.executable) return true
   // bypass：不执行生成，上游输出直通下游（getNodeOutputs 已做端口映射）；
   // 无直通输出（未连同 kind 上游/上游未生成）明确失败而非假成功
@@ -341,12 +458,39 @@ export async function runNode(nodeId: string): Promise<boolean> {
     const { inputs, missingRequired } = resolveInputs(nodeId)
     if (missingRequired.length > 0) {
       setNodeRunState(nodeId, 'failed', {
-        error: `缺少必需输入：${missingRequired.join('、')}`,
+        error: `输入未就绪：${missingRequired.join('；')}`,
         stage: '失败',
       })
       return false
     }
     setNodeRunState(nodeId, 'running', { stage: '任务提交中…', progress: 2, error: undefined })
+
+    // 浏览器合成拦截：avMerge/concat/trimVideo 走 ffmpeg.wasm、extractFrame 走 canvas
+    // （云端无服务端 ffmpeg）；进度回写节点，产物上传现有 uploads 链路落库
+    if (node.type && BROWSER_MEDIA_NODE_TYPES.has(node.type)) {
+      const result = await runBrowserMediaNode(
+        node.type,
+        inputs,
+        node.data.params,
+        (stage, progress) =>
+          setNodeRunState(nodeId, 'running', { stage, progress }),
+        { isAborted: () => useCanvasStore.getState().runAbort },
+      )
+      Object.entries(result.outputs).forEach(([handleId, out]) => {
+        if (out) setNodeOutput(nodeId, handleId, out)
+      })
+      setNodeRunState(nodeId, 'success', {
+        stage: '完成（浏览器合成）',
+        progress: 100,
+        durationMs: Date.now() - start,
+        error: undefined,
+      })
+      if (result.warning) {
+        useCanvasStore.getState().showToast('info', result.warning)
+      }
+      propagateOutputs(nodeId)
+      return true
+    }
 
     const res = await fetch('/api/executions', {
       method: 'POST',
@@ -575,9 +719,31 @@ const POOL_LIMITS: Record<PoolCategory, number> = {
 const MAX_PARALLEL = 6
 
 function poolCategoryOf(nodeType: string): PoolCategory {
-  if (nodeType === 'enhancer' || nodeType === 'tts') return 'llm'
-  if (nodeType === 'textToVideo' || nodeType === 'imageToVideo') return 'video'
-  if (nodeType === 'concat' || nodeType === 'avMerge') return 'ffmpeg'
+  if (
+    nodeType === 'enhancer' ||
+    nodeType === 'storyboard' ||
+    nodeType === 'subtitle' ||
+    nodeType === 'music' ||
+    nodeType === 'tts'
+  ) {
+    return 'llm'
+  }
+  if (
+    nodeType === 'textToVideo' ||
+    nodeType === 'imageToVideo' ||
+    nodeType === 'videoExtend'
+  ) {
+    return 'video'
+  }
+  if (
+    nodeType === 'concat' ||
+    nodeType === 'avMerge' ||
+    nodeType === 'trimVideo' ||
+    nodeType === 'extractFrame'
+  ) {
+    return 'ffmpeg'
+  }
+  // imageGen/imageEdit/upscale/outpaint/inpaint/cutout/batch 及直通类（anchor/export）
   return 'image'
 }
 
@@ -680,7 +846,7 @@ async function runScope(coreIds: string[] | null, scopeName?: string) {
       // bypass 节点直通其上游（闭包已含更上游），本身不补跑；
       // 可执行节点仅在没有输出时才补跑
       const hasOutputs = Object.keys(n.data.outputs ?? {}).length > 0
-      if (NODE_SPECS[n.type]?.executable && !n.data.bypass && !hasOutputs) {
+      if (NODE_SPECS[n.type ?? '']?.executable && !n.data.bypass && !hasOutputs) {
         scopedUpstream.add(id)
       }
     })
@@ -721,7 +887,7 @@ async function runScope(coreIds: string[] | null, scopeName?: string) {
       const node = useCanvasStore.getState().nodes.find((n) => n.id === id)
       if (!node) continue
       if (isAnnotationNode(node.type)) continue // 便签/画框：不参与执行，状态保持原样
-      const spec = NODE_SPECS[node.type]
+      const spec = NODE_SPECS[node.type ?? '']
       if (node.data.bypass) {
         if (Object.keys(getNodeOutputs(node)).length === 0) {
           // 无直通输出：明确失败并阻断下游，与普通执行失败同等处理
@@ -748,7 +914,7 @@ async function runScope(coreIds: string[] | null, scopeName?: string) {
     // 可执行节点 → 并发池（bypass 已在上方直通处理）
     const execIds = live.filter((id) => {
       const node = useCanvasStore.getState().nodes.find((n) => n.id === id)
-      return node && NODE_SPECS[node.type]?.executable && !node.data.bypass
+      return node && NODE_SPECS[node.type ?? '']?.executable && !node.data.bypass
     })
     if (execIds.length > 0) {
       const sems: Record<PoolCategory, Semaphore> = {

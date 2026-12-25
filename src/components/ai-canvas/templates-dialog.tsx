@@ -3,7 +3,7 @@
 /**
  * 模板库对话框：一键载入预置工作流（分类筛选 + 迷你工作流封面）
  */
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Dialog,
   DialogContent,
@@ -11,11 +11,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { LayoutTemplate, ArrowRight, Workflow } from 'lucide-react'
+import { LayoutTemplate, ArrowRight, Workflow, ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useCanvasStore } from '@/lib/ai-canvas/store'
 import { TEMPLATES } from '@/lib/ai-canvas/templates'
 import { NODE_SPECS } from '@/lib/ai-canvas/types'
+import { specBadge } from './nodes/node-ui'
 
 /** 节点 accent → 封面配色（与画布节点色系一致） */
 const ACCENT_HEX: Record<string, string> = {
@@ -31,6 +32,8 @@ interface TemplatePreview {
   labels: string[]
   nodes: PreviewNode[]
   edges: PreviewEdge[]
+  /** 模板内节点徽标（如含 avMerge/concat 的「浏览器合成」） */
+  badges: string[]
 }
 
 /** 把模板真实节点位置/连线归一化到 320×120 封面坐标 */
@@ -53,7 +56,17 @@ function buildPreview(tpl: (typeof TEMPLATES)[number]): TemplatePreview {
       label: String(n.data.label ?? ''),
     })
   })
+  const badges = Array.from(
+    new Set(
+      nodes.flatMap((n) => {
+        const spec = NODE_SPECS[n.type ?? '']
+        const badge = spec ? specBadge(spec) : undefined
+        return badge && badge !== '存量兼容' ? [badge] : []
+      }),
+    ),
+  )
   return {
+    badges,
     total: nodes.length,
     labels: nodes.slice(0, 5).map((n) => String(n.data.label ?? '')),
     nodes: [...placed.values()],
@@ -98,6 +111,17 @@ export function TemplatesDialog() {
   const loadGraph = useCanvasStore((s) => s.loadGraph)
   const showToast = useCanvasStore((s) => s.showToast)
   const [cat, setCat] = useState('全部')
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [canScrollDown, setCanScrollDown] = useState(false)
+  const updateScrollHint = () => {
+    const el = scrollRef.current
+    if (!el) return
+    setCanScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 24)
+  }
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 })
+    requestAnimationFrame(updateScrollHint)
+  }, [cat, open])
 
   const previews = useMemo(() => {
     const map = new Map<string, TemplatePreview>()
@@ -165,7 +189,12 @@ export function TemplatesDialog() {
           })}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-1 scrollbar-thin">
+        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollRef}
+          onScroll={updateScrollHint}
+          className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-1 scrollbar-thin"
+        >
         <div className="grid grid-cols-1 content-start gap-3.5 [grid-auto-rows:max-content] sm:grid-cols-2 lg:grid-cols-3">
           {visible.map((tpl) => {
             const preview = previews.get(tpl.id)
@@ -184,6 +213,15 @@ export function TemplatesDialog() {
                   <Workflow className="h-3 w-3 text-zinc-500" />
                   {preview.total} 节点
                 </span>
+                {preview.badges.map((badge) => (
+                  <span
+                    key={badge}
+                    className="absolute left-3 top-10 rounded-full border border-sky-400/30 bg-sky-500/15 px-2 py-0.5 text-[9px] font-medium text-sky-200 backdrop-blur"
+                    title={badge === '浏览器合成' ? '含成片合成/视频拼接，运行时在浏览器内合成' : badge}
+                  >
+                    {badge}
+                  </span>
+                ))}
 
                 <div className="min-h-0 flex-1 p-4">
                   <div className="flex items-center gap-2">
@@ -218,6 +256,15 @@ export function TemplatesDialog() {
             )
           })}
         </div>
+        </div>
+        {canScrollDown && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center bg-gradient-to-t from-zinc-950 via-zinc-950/80 to-transparent pb-2 pt-8">
+            <span className="flex items-center gap-1 rounded-full border border-zinc-700/70 bg-zinc-900/90 px-2.5 py-1 text-[10px] text-zinc-300 shadow-lg">
+              <ChevronDown className="h-3 w-3 animate-bounce" />
+              向下滚动查看更多模板（共 {visible.length} 个）
+            </span>
+          </div>
+        )}
         </div>
       </DialogContent>
     </Dialog>

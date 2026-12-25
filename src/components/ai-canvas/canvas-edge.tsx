@@ -8,15 +8,9 @@
  */
 import { memo } from 'react'
 import { BaseEdge, getBezierPath, type EdgeProps } from '@xyflow/react'
-import { DATA_KIND_META, NODE_SPECS } from '@/lib/ai-canvas/types'
+import { NODE_SPECS } from '@/lib/ai-canvas/types'
+import { KIND_HEX, kindMeta } from './nodes/node-ui'
 import { useCanvasStore } from '@/lib/ai-canvas/store'
-
-const KIND_HEX: Record<string, string> = {
-  text: '#34d399',
-  image: '#a78bfa',
-  video: '#fbbf24',
-  audio: '#fb7185',
-}
 
 export const CanvasEdge = memo(function CanvasEdge({
   id,
@@ -47,7 +41,7 @@ export const CanvasEdge = memo(function CanvasEdge({
   const outPort = spec?.outputs.find((o) => o.id === sourceHandleId)
   const kind = outPort?.kind ?? 'text'
   const color = KIND_HEX[kind] ?? '#a1a1aa'
-  const meta = DATA_KIND_META[kind as keyof typeof DATA_KIND_META] ?? DATA_KIND_META.text
+  const meta = kindMeta(kind)
   const dimmed = Boolean((data as { dimmed?: boolean } | undefined)?.dimmed)
 
   const [path] = getBezierPath({

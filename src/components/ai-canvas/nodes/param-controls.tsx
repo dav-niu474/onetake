@@ -57,6 +57,7 @@ export function ParamControl({ field, value, onChange, disabled }: Props) {
             disabled={disabled}
             className="w-full rounded-lg border border-zinc-700/70 bg-zinc-900/80 px-2.5 py-1.5 text-[11px] text-zinc-200 placeholder:text-zinc-600 outline-none focus:ring-1 focus:ring-zinc-500"
           />
+          {field.hint && <p className="text-[9px] leading-relaxed text-zinc-600">{field.hint}</p>}
         </div>
       )
     case 'select':
@@ -79,18 +80,22 @@ export function ParamControl({ field, value, onChange, disabled }: Props) {
               ))}
             </SelectContent>
           </Select>
+          {field.hint && <p className="text-[9px] leading-relaxed text-zinc-600">{field.hint}</p>}
         </div>
       )
     case 'switch':
       return (
-        <div className="flex items-center justify-between">
-          <span className="text-[10px] font-medium text-zinc-400">{field.label}</span>
-          <Switch
-            checked={value === true}
-            onCheckedChange={(v) => onChange(v)}
-            disabled={disabled}
-            className="data-[state=checked]:bg-amber-500/80 scale-90"
-          />
+        <div className="space-y-1">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-medium text-zinc-400">{field.label}</span>
+            <Switch
+              checked={value === true}
+              onCheckedChange={(v) => onChange(v)}
+              disabled={disabled}
+              className="data-[state=checked]:bg-amber-500/80 scale-90"
+            />
+          </div>
+          {field.hint && <p className="text-[9px] leading-relaxed text-zinc-600">{field.hint}</p>}
         </div>
       )
     case 'slider': {
@@ -113,6 +118,7 @@ export function ParamControl({ field, value, onChange, disabled }: Props) {
             disabled={disabled}
             className="cursor-pointer [&_[role=slider]]:h-3 [&_[role=slider]]:w-3 [&_[role=slider]]:border-rose-400/70 [&_[role=slider]]:bg-zinc-200 [&_[role=range]]:bg-rose-500/70"
           />
+          {field.hint && <p className="text-[9px] leading-relaxed text-zinc-600">{field.hint}</p>}
         </div>
       )
     }

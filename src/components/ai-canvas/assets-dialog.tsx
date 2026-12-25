@@ -2,7 +2,7 @@
 
 /**
  * 素材库对话框：浏览 /generated 与 /uploads 的全部媒体产物，
- * 支持上传 / 删除 / 一键插入画布（生成素材引用节点）
+ * 支持上传 / 删除 / 一键插入画布（生成素材节点，或填入待选的素材节点）
  */
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -542,7 +542,7 @@ export function AssetsDialog() {
                       <button
                         onClick={() => insertAsset(item)}
                         className="flex h-6 min-w-[84px] flex-1 items-center justify-center gap-1 rounded-md bg-gradient-to-r from-amber-500/90 to-orange-500/90 text-[10px] font-medium text-zinc-950 transition hover:from-amber-400 hover:to-orange-400"
-                        title="插入画布（生成素材引用节点）"
+                        title="插入画布（生成素材节点；若已在素材节点点「从素材库选择」则填入该节点）"
                       >
                         <Plus className="h-3 w-3" />
                         插入画布
@@ -623,7 +623,7 @@ function InspirePane({ onCopy }: { onCopy: (text: string) => void }) {
     <ScrollArea className="max-h-[52vh] pr-2">
       <div className="space-y-4 pb-1">
         <p className="rounded-md border border-zinc-800 bg-zinc-900/50 px-3 py-2 text-[10px] leading-relaxed text-zinc-500">
-          {total} 条精选提示词，覆盖风格 / 光影 / 运镜 / 题材；点击卡片复制，粘贴到画布的任意「提示词」节点即可开跑。
+          {total} 条精选提示词，覆盖风格 / 光影 / 运镜 / 题材；点击卡片复制，粘贴到画布的任意「文本」节点即可开跑。
         </p>
         {INSPIRATION_GROUPS.map((g) => (
           <section key={g.key}>
