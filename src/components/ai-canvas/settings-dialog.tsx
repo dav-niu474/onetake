@@ -601,9 +601,8 @@ export function SettingsDialog() {
 
               <Button
                 size="sm"
-                variant="outline"
                 onClick={() => setPickerOpen(true)}
-                className="h-8 w-full shrink-0 gap-1.5 border-dashed border-zinc-700 text-[11px] text-zinc-300 hover:border-amber-500/50 hover:bg-amber-500/10 hover:text-amber-200"
+                className="h-8 w-full shrink-0 gap-1.5 bg-gradient-to-r from-amber-500 to-orange-500 text-[11px] font-semibold text-zinc-950 shadow-[0_8px_24px_-10px_rgba(245,158,11,0.8)] transition hover:from-amber-400 hover:to-orange-400"
               >
                 <Plus className="h-3.5 w-3.5" />
                 添加供应商
@@ -921,7 +920,7 @@ function AccountPane(p: AccountPaneProps) {
           variant="outline"
           onClick={p.onTest}
           disabled={p.testing || p.saving || (!isLocal && needKey && draft.apiKey.trim() === '' && !draft.hasKeyRetained)}
-          className="h-8 gap-1.5 border-zinc-700 text-[11px] text-zinc-200 hover:border-amber-500/50 hover:bg-amber-500/10 hover:text-amber-200"
+          className="h-8 gap-1.5 border-zinc-700 bg-transparent text-[11px] text-zinc-200 shadow-none hover:border-amber-500/50 hover:bg-amber-500/10 hover:text-amber-200"
         >
           {p.testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5" />}
           测试连接并获取模型
@@ -1080,7 +1079,7 @@ function AccountPane(p: AccountPaneProps) {
             onClick={p.onDelete}
             disabled={p.saving}
             className={cn(
-              'h-7 gap-1.5 border-rose-500/40 text-[10px] text-rose-300 hover:bg-rose-500/15 hover:text-rose-200',
+              'h-7 gap-1.5 border-rose-500/40 bg-transparent text-[10px] text-rose-300 shadow-none hover:bg-rose-500/15 hover:text-rose-200',
               p.confirmDelete && 'border-rose-500 bg-rose-500/20',
             )}
           >
